@@ -49,6 +49,16 @@ const DARK = palette(".nx-theme-dark {");
 const ground = (block: string) => ({ ...LIGHT, ...palette(block) });
 const WHITE = ground(".nx-theme-white {");
 
+/** The two other colours, each composed over the theme it is chosen in. */
+const COLOURED = ["vivid", "olive"].flatMap((colour) => [
+  [`${colour} light`, {
+    ...LIGHT, ...palette(`:root[data-colour="${colour}"] .nx-theme-light:not(.nx-theme-white) {`),
+  }] as const,
+  [`${colour} dark`, {
+    ...DARK, ...palette(`:root[data-colour="${colour}"] .nx-theme-dark {`),
+  }] as const,
+]);
+
 function channel(hex: string, index: number): number {
   const value = parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
   return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -181,6 +191,12 @@ const MEASURED = [
   ':root[data-theme="dark"]',
   ".nx-theme-dark",
   ".nx-theme-white",
+  ...["vivid", "olive"].flatMap((colour) => [
+    `:root[data-colour="${colour}"][data-theme="light"]`,
+    `:root[data-colour="${colour}"] .nx-theme-light:not(.nx-theme-white)`,
+    `:root[data-colour="${colour}"][data-theme="dark"]`,
+    `:root[data-colour="${colour}"] .nx-theme-dark`,
+  ]),
 ];
 
 /** The stylesheet with its comments taken out.
@@ -269,7 +285,20 @@ const PALETTES = [
   ["light", LIGHT],
   ["dark", DARK],
   ["white page", WHITE],
+  ...COLOURED,
 ] as const;
+
+test("the frame the browser is told of before the first paint is the palette's own", () => {
+  // index.html is a blocking script and cannot read the stylesheet, so it
+  // carries each --surround as a literal.
+  const page = readFileSync(join(HERE, "../index.html"), "utf-8");
+  const pair = (dark: Record<string, string>, light: Record<string, string>) =>
+    `["${dark.surround}", "${light.surround}"]`;
+  const named = Object.fromEntries(COLOURED);
+  expect(page).toContain(`classic: ${pair(DARK, LIGHT)}`);
+  expect(page).toContain(`vivid: ${pair(named["vivid dark"], named["vivid light"])}`);
+  expect(page).toContain(`olive: ${pair(named["olive dark"], named["olive light"])}`);
+});
 
 describe.each(PALETTES)("%s theme", (_name, tokens) => {
   test("every token the palette names is defined", () => {
@@ -286,6 +315,25 @@ describe.each(PALETTES)("%s theme", (_name, tokens) => {
       Number(ratio.toFixed(2)),
       `--${ink} on --${ground} is ${ratio.toFixed(2)}:1`,
     ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // Prose with a highlight behind it, at the share styles.css lays each on:
+  // the current find match, the other matches, and the two sides of a diff.
+  test.each([
+    ["hint", 0.45], ["warn", 0.3], ["ok", 0.18], ["error", 0.18],
+  ] as const)("ink over a highlight in %s is readable", (accent, share) => {
+    for (const ground of ["surface", "surface-2"]) {
+      const under = "#" + [0, 1, 2].map((at) => {
+        const part = (hex: string) => parseInt(hex.slice(1 + at * 2, 3 + at * 2), 16);
+        const mixed = part(tokens[accent]) * share + part(tokens[ground]) * (1 - share);
+        return Math.round(mixed).toString(16).padStart(2, "0");
+      }).join("");
+      // The current match is only ever on the page itself.
+      if (accent === "hint" && ground !== "surface") continue;
+      const ratio = contrast(tokens["ink"], under);
+      expect(Number(ratio.toFixed(2)), `--ink over --${accent} on --${ground} is ${ratio.toFixed(2)}:1`)
+        .toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   test.each(SYNTAX)("%s on the page clears the syntax floor", (name) => {
@@ -383,6 +431,16 @@ function oklch(hex: string): { chroma: number; hue: number } {
     hue: ((Math.atan2(bb, a) * 180) / Math.PI + 360) % 360,
   };
 }
+
+test.each(COLOURED)("%s keeps every plane and ink where classic has it", (name, tokens) => {
+  const classic = name.endsWith("dark") ? DARK : LIGHT;
+  for (const token of ["surround", "surface", "surface-2", "surface-3", "ink", "ink-2", "ink-3"]) {
+    const moved = Math.abs(lightness(tokens[token]) - lightness(classic[token]));
+    expect(Number(moved.toFixed(1)), `--${token} is ${moved.toFixed(1)} L* from classic`)
+      .toBeLessThanOrEqual(0.5);
+    expect(tokens[token]).not.toBe(classic[token]);
+  }
+});
 
 const ACCENTS = ["pen", "hint", "error", "warn", "ok"];
 

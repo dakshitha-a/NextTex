@@ -57,8 +57,19 @@ export type Emphasis = "bold" | "plain";
  *  keeps text crisp when a reader zooms in on a figure. */
 export type { PreviewQuality } from "./panes/pdf-raster";
 
+/** What the interface is tinted with.  Classic is the near-neutral grey the
+ *  typeset page stands out against; vivid turns the surfaces toward indigo
+ *  and lifts the accents, and olive turns them toward green.  Each has a
+ *  palette per theme in styles.css, held to the same floors as classic by
+ *  contrast.test.ts.  A white editor page and the typeset page keep their
+ *  own white in all three. */
+export type Colour = "classic" | "vivid" | "olive";
+
+export const COLOURS: Colour[] = ["classic", "vivid", "olive"];
+
 export type Appearance = {
   theme: Theme;
+  colour: Colour;
   /** Interface size as a percentage.  100 is the size everything was drawn at. */
   scale: number;
   /** Editor text size in CSS pixels. */
@@ -164,7 +175,7 @@ export const WEIGHT_NAMES: Record<number, string> = {
 };
 
 export const DEFAULTS: Appearance = {
-  theme: "dark", scale: 100, editor: 13.5, editorTheme: "match",
+  theme: "dark", colour: "classic", scale: 100, editor: 13.5, editorTheme: "match",
   weight: 400, syntax: "subtle", emphasis: "bold", preview: "balanced",
   spelling: false, spellingVariety: "follow", spellingScience: true, grammar: false, keymap: "default",
   hover: true,
@@ -173,6 +184,7 @@ export const DEFAULTS: Appearance = {
 
 const KEYS = {
   theme: "nexttex.theme",
+  colour: "nexttex.colour",
   scale: "nexttex.ui.scale",
   editor: "nexttex.editor.size",
   editorTheme: "nexttex.editor.theme",
@@ -232,6 +244,7 @@ export function step(value: number, steps: number[], by: 1 | -1): number {
 
 export function storedAppearance(): Appearance {
   const theme = readStored(KEYS.theme);
+  const colour = readStored(KEYS.colour);
   const scale = Number(readStored(KEYS.scale));
   const editor = Number(readStored(KEYS.editor));
   const editorTheme = readStored(KEYS.editorTheme);
@@ -250,6 +263,7 @@ export function storedAppearance(): Appearance {
     // Dark by default: this is an instrument you sit in front of for hours,
     // beside a white page that supplies all the brightness the eye needs.
     theme: theme === "light" || theme === "dark" ? theme : DEFAULTS.theme,
+    colour: COLOURS.find((each) => each === colour) ?? DEFAULTS.colour,
     scale: scale ? nearest(scale, SCALES) : DEFAULTS.scale,
     editor: editor ? nearest(editor, EDITOR_SIZES) : DEFAULTS.editor,
     // A retired ground (light, dark, warm, cool) reads as the default.
@@ -314,6 +328,7 @@ export function hoverCards(): Set<HoverKind> {
 export function applyAppearance(appearance: Appearance): void {
   const root = document.documentElement;
   root.dataset.theme = appearance.theme;
+  root.dataset.colour = appearance.colour;
 
   const factor = appearance.scale / 100;
   // `zoom` on #root rather than a wrapper inside App: #root is the parent of
@@ -363,6 +378,7 @@ export function applyAppearance(appearance: Appearance): void {
   root.dataset.hoverCards = appearance.hover ? kindsOn.join(" ") : "";
 
   writeStored(KEYS.theme, appearance.theme);
+  writeStored(KEYS.colour, appearance.colour);
   writeStored(KEYS.scale, String(appearance.scale));
   writeStored(KEYS.editor, String(appearance.editor));
   writeStored(KEYS.editorTheme, appearance.editorTheme);
@@ -391,6 +407,7 @@ export const APPEARANCE_CHANGED = "nexttex:appearance";
 export function isDefault(appearance: Appearance): boolean {
   return (
     appearance.theme === DEFAULTS.theme &&
+    appearance.colour === DEFAULTS.colour &&
     appearance.scale === DEFAULTS.scale &&
     appearance.editor === DEFAULTS.editor &&
     appearance.editorTheme === DEFAULTS.editorTheme &&

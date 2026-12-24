@@ -341,6 +341,8 @@ the look of its first page.
 
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-cite-paper-dark.png"><img src="docs/screenshot-cite-paper-light.png" alt="A citation's card over its line in the editor: the book's title and author, the path of its PDF three folders down, and Open PDF before Find references and Rename." width="400"></picture>
 
+- **Three colours for the interface**, classic, vivid and olive, each in light
+  and dark.
 - **Vim or Emacs keys**, a white page in a dark theme, and colour for commands
   if you like it.
 

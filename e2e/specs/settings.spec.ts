@@ -101,3 +101,43 @@ test("the rows say what they hold: a title, a subtitle where it earns its place,
   // Rows are 46 px or taller, as the page draws them.
   expect(rowBox.height).toBeGreaterThanOrEqual(46);
 });
+
+test("a colour tints the shell and a card over the editor, leaves a white page white, and is there on the first frame", async ({ tab }) => {
+  const sheet = await open(tab);
+  const token = (at: string, classes = "") => tab.evaluate(({ at, classes }) => {
+    let from: Element = document.documentElement;
+    if (classes) {
+      from = document.createElement("div");
+      from.className = classes;
+      document.body.appendChild(from);
+    }
+    const value = getComputedStyle(from).getPropertyValue(at).trim();
+    if (classes) from.remove();
+    return value;
+  }, { at, classes });
+
+  await sheet.getByTestId("theme-light").click();
+  const white = await token("--surface", "nx-theme-light nx-theme-white");
+  const ink = await token("--ink", "nx-theme-light nx-theme-white");
+  const seen = new Set([await token("--surface")]);
+  for (const colour of ["vivid", "olive"]) {
+    await sheet.getByTestId(`colour-${colour}`).click();
+    const surface = await token("--surface");
+    expect(seen.has(surface)).toBe(false);
+    seen.add(surface);
+    expect(await token("--surface", "nx-theme-light")).toBe(surface);
+    expect(await token("--surface", "nx-theme-white nx-theme-light")).toBe(white);
+    expect(await token("--ink", "nx-theme-light nx-theme-white")).toBe(ink);
+  }
+
+  // Before React: the page's own blocking script puts it on the root.
+  await tab.route("**/assets/*.js", (route) => route.abort());
+  await tab.reload({ waitUntil: "domcontentloaded" });
+  await expect(tab.locator("html")).toHaveAttribute("data-colour", "olive");
+  await tab.unroute("**/assets/*.js");
+  await tab.reload();
+  const again = await open(tab);
+  await expect(again.getByTestId("colour-olive")).toHaveAttribute("aria-pressed", "true");
+  await again.getByTestId("colour-classic").click();
+  await expect(tab.locator("html")).toHaveAttribute("data-colour", "classic");
+});

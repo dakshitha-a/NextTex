@@ -26,11 +26,20 @@
         var t = localStorage.getItem("nexttex.theme");
         var dark = t !== "light";
         document.documentElement.dataset.theme = dark ? "dark" : "light";
+        // The colour as well, or a vivid window opens grey for a frame.
+        var colour = localStorage.getItem("nexttex.colour");
+        if (colour !== "vivid" && colour !== "olive") colour = "classic";
+        document.documentElement.dataset.colour = colour;
         // The browser paints its own chrome with this, so it has to be the
         // app's outermost ground -- --surround -- and not, as it was, the
         // dark theme's --surface in both themes.
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", dark ? "#1B1F1D" : "#BEC3BD");
+        var grounds = {
+          classic: ["#1B1F1D", "#BEC3BD"],
+          vivid: ["#191C36", "#BBC1E0"],
+          olive: ["#1E2012", "#BFC5A4"],
+        };
+        if (meta) meta.setAttribute("content", grounds[colour][dark ? 0 : 1]);
       } catch (e) {
         document.documentElement.dataset.theme = "dark";
       }
