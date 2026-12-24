@@ -13135,3 +13135,36 @@ of tiles pushed into a grid breaks the rows around it.
 the two view buttons; tiles leave out the path. With folders closed the list
 is shorter. Nothing moves on disk: a folder is NextTex's own grouping, kept in
 `folders.json` beside the list of projects.
+
+## 134. A figure at a journal's width
+
+An outside pull request, number 52, added journal widths, several formats
+from one drawing, named palettes and panel letters to the seeded
+`scripts/figure.py`. The idea was good and the pull request also renamed the
+program, so it was closed and these were written again here.
+
+**The widths are each publisher's own.** `JOURNALS` holds a column and a full
+width for ACS, APS, Elsevier, IEEE, Nature and RSC, written in the unit the
+guide states so a reader can check one against the other. ACS says 240 and
+504 points, which is 3.33 inches for a column and not the 3.25 often quoted.
+Nature is the one guide that limits lettering to less than the style sheet's
+10 pt, at 7, and asks for a sans-serif face, so naming it changes both: a
+figure at the right width with lettering the journal sends back is not
+finished. It holds until the script makes its next figure, since matplotlib
+reads a size when it makes the text and not when the figure is made.
+
+**A palette is measured before it is offered.** The five are held to a
+distance of 15 in CIELAB between any two colours, as seen in full and with
+either common kind of colour blindness, and to 2:1 on white, by
+`tests/test_figure_helper.py`. The pull request's olive had two colours 6
+apart for a deuteranope and its ocean two 9 apart for everybody. Okabe and
+Ito's stays the default.
+
+**`save` returns what it always did.** Without `formats` it is one path, for
+`\includegraphics`; with it, a list, however many were asked for. A panel's
+letter is set off from its corner in points rather than in a fraction of the
+axes, so it does not drift from a wide panel.
+
+A project's own `figure.py` is never overwritten, so the agents' tool gives
+the calls and says to read the file first where there is one. A project that
+has never plotted has none, and gets this one on its first run.

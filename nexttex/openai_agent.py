@@ -410,7 +410,14 @@ TOOLS: list[dict] = [
             "description": (
                 "Write a Python script into scripts/ and run it to draw a "
                 "figure. Use matplotlib; a figure saved through the helper "
-                "the project seeds lands in figures/ as a PDF. The user is "
+                "the project seeds lands in figures/ as a PDF. The "
+                "helper: `from figure import figure, save`, `fig, ax = "
+                "figure()`, `save(fig, name)`. For a journal, "
+                "`figure('column', journal='acs')`; the others are aps, "
+                "elsevier, ieee, nature and rsc. If the project already has "
+                "scripts/figure.py, read it first, since an older one has no "
+                "`journal`; if it has none, this tool puts it there on the "
+                "first run. The user is "
                 "asked before it runs."
             ),
             "parameters": {
