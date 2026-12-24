@@ -677,7 +677,7 @@ code and not about the model.
 **The first attempt is already the right shape for a paper**, which is the
 difference between a figure you keep and one you redraw by hand. The first
 time it plots, NextTex puts two small files in `scripts/`: a matplotlib
-style sheet and a nine-line helper. They set a serif face to match your
+style sheet and a short helper. They set a serif face to match your
 document, a 10 pt label to match your body text, two hairline spines instead
 of a box, ticks pointing in, no grid, a colour-blind-safe palette, and a
 frameless legend. The single most important thing they do is size the figure
@@ -688,6 +688,30 @@ is why a default figure is unreadable and why this one is not.
 
 Both files are yours. Open them, change them, and nothing overwrites them
 again.
+
+**For a journal, name it.** Ask for the figure at ACS, APS, Elsevier, IEEE,
+Nature or RSC width, or write it yourself:
+
+```python
+from figure import figure, panel_letters, save, use_palette
+
+use_palette("vivid")
+fig, axes = figure("page", journal="acs", ncols=2)
+...
+panel_letters(axes)
+save(fig, "decay", formats=("pdf", "tiff"))
+```
+
+`"column"` and `"page"` are then that publisher's own column and full width,
+as its author guide gave them in December 2026; check the guide for your
+journal before you submit. Naming Nature also sets the lettering at 7 pt in a
+sans-serif face, which is the most it takes. `formats` writes several files
+from one drawing, at 600 dpi where they are pixels unless you pass `dpi`.
+`panel_letters` adds a bold a, b, c. The palettes are `okabe_ito`, which is
+what you get without asking, `vivid`, `olive`, `ocean` and `sunset`, and in
+each of them the colours stay apart for a colour-blind reader. A project that
+already has a `scripts/figure.py` keeps the one it has: delete it, if you
+have not changed it, and the next plot the agent draws writes the new one.
 
 Figures are written as PDF, because a figure in a paper is vector line work
 and a PNG of it is resolution-locked the moment it is written. Pass a name

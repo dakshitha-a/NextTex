@@ -320,6 +320,9 @@ the look of its first page.
   ones the text never mentions marked.
 - **Limits in view.** A word limit on the abstract or a section, counted beside
   it in the outline, and the pages against the page limit under the source.
+- **Figures at a journal's width.** Name ACS, APS, Elsevier, IEEE, Nature or
+  RSC and a script draws at the size it prints, in PDF, TIFF, PNG or SVG, in
+  one of five palettes a colour-blind reader can tell apart.
 - **Spelling in five languages**, and grammar in English, all on your machine.
   English spelling knows the words of science papers too, so "enthalpy" and
   "eigenvector" go unmarked.
