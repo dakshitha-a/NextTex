@@ -58,7 +58,12 @@ surface moves the inks with it, so that `--ink-3` keeps 4.5:1 on
 | `--tile-page-dim` | a page shown small on the projects screen's tiles: none in the light theme, `brightness(0.86)` in the dark, where a screen of white sheets would glare; the page in the editor is never dimmed, since it is the light source there |
 | `--paper` | the white of the typeset page, and the editor's white ground |
 
-There is no second accent and no blue.
+There is no second accent and no blue in the classic colour, which is
+what every surface is drawn and judged in first. The Colour setting
+offers two more, vivid and olive, each a palette per theme that changes
+the hue of these tokens and keeps the L* of every plane and ink, so a
+component written in tokens is right in all six and one that is not
+shows. A new token whose value is a colour is given one in each.
 
 The window is a frame holding the panes. The four first rows (the
 project's name over the bar and the drawer, the source tabs, the preview

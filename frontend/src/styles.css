@@ -370,6 +370,103 @@
   color-scheme: dark;
 }
 
+/* ---- the other two colours -----------------------------------------------
+   Settings, How it looks, Colour.  Classic is the two palettes above;
+   vivid and olive each move the surfaces, the inks and the accents of both,
+   and take the syntax families, the shadows and the sizes from the theme
+   they sit on.  contrast.test.ts composes them the same way and holds each
+   to every floor the classic ones keep.
+
+   A surface or an ink is the classic one's hue and chroma changed and its
+   L* kept, to within half a step.  The four planes were stepped by eye
+   twice, the dark floor raised and the light frame lowered, and a tint
+   that moved them would undo both.
+
+   Each block names the root and the palette class, because a card that
+   floats over the editor is handed `nx-theme-light` or `nx-theme-dark` and
+   has to be the shell's colour there too.  The white page is left out by
+   name: it is applied with `nx-theme-light`, it is white because the
+   typeset page is, and a tint under it would be a second paper.
+
+   The derived tokens are declared again in each, for the reason the dark
+   palette gives above. */
+:root[data-colour="vivid"][data-theme="dark"],
+:root[data-colour="vivid"] .nx-theme-dark {
+  --surround: #191C36;
+  --surface: #222542;
+  --surface-2: #2B2E50;
+  --surface-3: #363B60;
+  --ink: #E4E6F5;
+  --ink-2: #C2C6DB;
+  --ink-3: #A9AFCE;
+  --pen: #E08BFF;
+  --hint: #22C6D2;
+  --error: #FF7A6B;
+  --warn: #FFC247;
+  --ok: #4ADE80;
+  --line: color-mix(in oklab, var(--ink-3) 55%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 14%, transparent);
+}
+:root[data-colour="vivid"][data-theme="light"],
+:root[data-colour="vivid"] .nx-theme-light:not(.nx-theme-white) {
+  --surround: #BBC1E0;
+  --surface: #E8EAFB;
+  --surface-2: #DBDFF6;
+  --surface-3: #CBD0EC;
+  --ink: #121332;
+  --ink-2: #33375F;
+  --ink-3: #494E7E;
+  --pen: #7F1AA8;
+  --hint: #005F7E;
+  --error: #9E0B22;
+  --warn: #7A4200;
+  --ok: #0A5F2D;
+  --line: color-mix(in oklab, var(--ink-3) 55%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 14%, transparent);
+}
+:root[data-colour="olive"][data-theme="dark"],
+:root[data-colour="olive"] .nx-theme-dark {
+  --surround: #1E2012;
+  --surface: #262919;
+  --surface-2: #303320;
+  --surface-3: #3C3F29;
+  --ink: #E5E9D2;
+  --ink-2: #C5CAAC;
+  --ink-3: #AEB38F;
+  --pen: #D3A5F2;
+  --hint: #3FC6D2;
+  --error: #FF7A6B;
+  --warn: #D9A539;
+  --ok: #5ABD7B;
+  --line: color-mix(in oklab, var(--ink-3) 55%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 14%, transparent);
+}
+:root[data-colour="olive"][data-theme="light"],
+:root[data-colour="olive"] .nx-theme-light:not(.nx-theme-white) {
+  --surround: #BFC5A4;
+  --surface: #EAEDD7;
+  --surface-2: #DEE3C6;
+  --surface-3: #CED4B3;
+  --ink: #151807;
+  --ink-2: #393D20;
+  --ink-3: #505530;
+  --pen: #7A2A9E;
+  --hint: #00626D;
+  --error: #971710;
+  --warn: #6A4600;
+  --ok: #196131;
+  --line: color-mix(in oklab, var(--ink-3) 55%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 14%, transparent);
+}
+
 /* ---- the white page ------------------------------------------------------
    One brighter page for the editor, for the writer who has always composed
    on white and does not want a proofing grey under the words.  It is the

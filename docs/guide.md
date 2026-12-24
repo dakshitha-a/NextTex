@@ -17,6 +17,7 @@ a **Tutorial** button at its foot, and the projects screen's app bar has an
   - [It tells you what the error means](#it-tells-you-what-the-error-means)
   - [Every pause is a version](#every-pause-is-a-version)
   - [Four git commands, and the fifth one is a terminal](#four-git-commands-and-the-fifth-one-is-a-terminal)
+  - [The colour of the interface](#the-colour-of-the-interface)
   - [The page you write on](#the-page-you-write-on)
   - [Panes, and two modes](#panes-and-two-modes)
 - [The agent](#the-agent)
@@ -392,6 +393,15 @@ by default, and pushes into it; a token you supply goes to your credential
 store rather than into the remote URL, so it never turns up in
 `git remote -v`. Branching and merging stay in the terminal, where the tools
 are better and the mistakes are recoverable.
+
+### The colour of the interface
+
+*Colour*, under the theme in the settings, tints everything around your
+document: Classic is the quiet grey NextTex starts in, Vivid turns it toward
+indigo with brighter accents, and Olive toward green. Each works in the light
+and the dark theme and is as easy to read as Classic. The typeset page stays
+white, and so does the editor when you have asked it to be. The command
+palette has it too, as "Colour: vivid".
 
 ### The page you write on
 

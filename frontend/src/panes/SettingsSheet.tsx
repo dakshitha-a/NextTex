@@ -264,6 +264,18 @@ export default function SettingsSheet({
                 onChange={(theme) => change({ theme })}
               />
             </SRow>
+            <SRow title="Colour" note="The tint of the interface, in either theme.">
+              <Segmented
+                label="Colour"
+                value={look.colour}
+                options={[
+                  { value: "classic", label: "Classic", testid: "colour-classic", ariaLabel: "Colour classic" },
+                  { value: "vivid", label: "Vivid", testid: "colour-vivid", ariaLabel: "Colour vivid" },
+                  { value: "olive", label: "Olive", testid: "colour-olive", ariaLabel: "Colour olive" },
+                ]}
+                onChange={(colour) => change({ colour })}
+              />
+            </SRow>
             <SRow title="Interface size" note="Everything but the typeset page.">
               <Stepper
                 what="interface"

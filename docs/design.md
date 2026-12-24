@@ -9297,7 +9297,7 @@ ghost button for a row that leaves. Editor weight is a segmented
 Lighter, Normal, Heavier rather than a stepper with verbs, since three
 named stops are a choice and not a scale.
 
-The rows, in order. How it looks: Theme; Interface size; Editor text;
+The rows, in order. How it looks: Theme; Colour (§135); Interface size; Editor text;
 Editor weight; Editor page; Highlighting; Emphasis. While you write:
 Spelling; Variety, when spelling is on; Words you added, as chips with
 a remove, only when there are any; Hover cards, a switch, and Show for,
@@ -13168,3 +13168,33 @@ axes, so it does not drift from a wide panel.
 A project's own `figure.py` is never overwritten, so the agents' tool gives
 the calls and says to read the file first where there is one. A project that
 has never plotted has none, and gets this one on its first run.
+
+## 135. Three colours for the interface
+
+The other half of pull request 52 (section 134) was a colour setting, and it
+is here as Settings, How it looks, Colour: Classic, Vivid or Olive, classic
+until somebody chooses. The restrained palette exists so that the typeset
+page is the loudest thing on screen, which is an argument for a default and
+not against a choice.
+
+**A tint changes hue and nothing else about a plane.** The pull request's
+dark surfaces sat at L* 8 to 12, below the floor section 62 raised because
+the frame vanished into the bezel, and its light frame at 86, where the page
+no longer stood out from it. Here each surface and ink keeps classic's L* to
+within half a step, held by `contrast.test.ts`, so the steps between panes
+and the ratios under the text are the ones already decided. Vivid lifts the
+accents as well; olive keeps classic's, near enough, because a lime hint
+would sit beside the green that means built.
+
+**What stays.** The typeset page, the editor's white page and the Markdown
+preview are white in all three. The five syntax families are the theme's own,
+and pass their floors on every tinted ground. The dark typeset page is drawn
+in the dark surface, so it takes the tint, and takes it again when the colour
+is changed while it is open.
+
+**The first frame.** The blocking script in `index.html` stamps the colour
+with the theme, or a vivid window would open grey, and gives the browser the
+matching frame colour. Those six literals are compared with the stylesheet by
+a test, since nothing else would notice them drift.
+
+**What it added and removed.** One row, in a group of seven.

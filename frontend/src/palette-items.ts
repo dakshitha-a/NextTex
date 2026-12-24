@@ -9,7 +9,7 @@
  */
 
 import {
-  EDITOR_GROUNDS, EDITOR_SIZES, EDITOR_WEIGHTS, SCALES, WEIGHT_NAMES,
+  COLOURS, EDITOR_GROUNDS, EDITOR_SIZES, EDITOR_WEIGHTS, SCALES, WEIGHT_NAMES,
   type Appearance, type EditorTheme, type Keymap, type SpellingVariety,
 } from "./appearance";
 import type { TreeNode } from "./api";
@@ -33,6 +33,13 @@ export function settingItems(): SettingItem[] {
       id: `theme:${theme}`, label: `Theme: ${theme}`,
       current: (look) => look.theme === theme,
       apply: (look) => ({ ...look, theme }),
+    });
+  }
+  for (const colour of COLOURS) {
+    items.push({
+      id: `colour:${colour}`, label: `Colour: ${colour}`,
+      current: (look) => look.colour === colour,
+      apply: (look) => ({ ...look, colour }),
     });
   }
   for (const ground of EDITOR_GROUNDS) {

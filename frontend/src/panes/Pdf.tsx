@@ -403,11 +403,8 @@ function darkColours(): { surface: [number, number, number]; ink: [number, numbe
 /** The filter the dark page is baked through: white paper to the dark
  *  surface, black ink to the dark ink, and the hue turned back so a blue
  *  link stays blue. */
-function DarkPageFilter() {
-  const [lines] = useState(() => {
-    const { surface, ink } = darkColours();
-    return darkTransfer(surface, ink);
-  });
+function DarkPageFilter({ colours }: { colours: ReturnType<typeof darkColours> }) {
+  const lines = darkTransfer(colours.surface, colours.ink);
   return (
     <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
       {/* The hue is turned first and the lightness inverted after, so a
@@ -498,7 +495,8 @@ export default function Pdf({
   // The ground under a dark page not drawn yet: the surface the dark
   // filter paints the paper as, so a page arriving on a dark sheet is the
   // colour it is about to be and never flashes the paper's white.
-  const [darkGround] = useState(() => `rgb(${darkColours().surface.join(", ")})`);
+  const [darkPalette, setDarkPalette] = useState(darkColours);
+  const darkGround = `rgb(${darkPalette.surface.join(", ")})`;
   const spreadRef = useRef(spread);
   spreadRef.current = spread;
   const rotationRef = useRef(rotation);
@@ -1043,6 +1041,24 @@ export default function Pdf({
     window.addEventListener(APPEARANCE_CHANGED, invalidateRaster);
     return () => window.removeEventListener(APPEARANCE_CHANGED, invalidateRaster);
   }, [invalidateRaster]);
+
+  // The Colour setting changes what a dark page is baked with.  The new
+  // colours have to be in the filter before a page is drawn through it, so
+  // the redraw is an effect of their commit and not of the event.
+  useEffect(() => {
+    const onChange = () => setDarkPalette((now) => {
+      const next = darkColours();
+      return String([next.surface, next.ink]) === String([now.surface, now.ink]) ? now : next;
+    });
+    window.addEventListener(APPEARANCE_CHANGED, onChange);
+    return () => window.removeEventListener(APPEARANCE_CHANGED, onChange);
+  }, []);
+  const bakedWith = useRef(darkPalette);
+  useEffect(() => {
+    if (bakedWith.current === darkPalette) return;
+    bakedWith.current = darkPalette;
+    if (darkRef.current) invalidateRaster();
+  }, [darkPalette, invalidateRaster]);
 
   // (b) The window moved to a screen of another density, or the browser's
   // own zoom changed, both of which change `devicePixelRatio` and neither of
@@ -2430,7 +2446,7 @@ export default function Pdf({
             ["--dark-page-ground" as string]: darkGround,
           }}
         />
-        {dark ? <DarkPageFilter /> : null}
+        {dark ? <DarkPageFilter colours={darkPalette} /> : null}
       </div>
 
       {/* The page's right-click menu: the footer's controls, grouped as the

@@ -84,13 +84,13 @@ describe("what is remembered", () => {
 
   it("reads back what was applied", () => {
     applyAppearance({
-      theme: "light", scale: 125, editor: 17, editorTheme: "match",
+      theme: "light", colour: "vivid", scale: 125, editor: 17, editorTheme: "match",
       weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
     });
     expect(storedAppearance()).toEqual({
-      theme: "light", scale: 125, editor: 17, editorTheme: "match",
+      theme: "light", colour: "vivid", scale: 125, editor: 17, editorTheme: "match",
       weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
@@ -117,7 +117,7 @@ describe("what is remembered", () => {
 
   it("stamps the document so CSS can use it", () => {
     applyAppearance({
-      theme: "light", scale: 150, editor: 21, editorTheme: "match",
+      theme: "light", colour: "classic", scale: 150, editor: 21, editorTheme: "match",
       weight: 300, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "american", spellingScience: false, grammar: true, keymap: "emacs",
       hover: true, hoverKinds: { ...DEFAULTS.hoverKinds, maths: false, cites: false },
@@ -252,5 +252,22 @@ describe("the keymap", () => {
     expect(storedAppearance().keymap).toBe("default");
     window.localStorage.setItem("nexttex.editor.keymap", "emacs");
     expect(storedAppearance().keymap).toBe("emacs");
+  });
+});
+
+describe("the colour", () => {
+  it("is classic until one is chosen, and a value nobody offers reads as classic", () => {
+    expect(storedAppearance().colour).toBe("classic");
+    window.localStorage.setItem("nexttex.colour", "neon");
+    expect(storedAppearance().colour).toBe("classic");
+  });
+
+  it("is on the root, is remembered, and is a choice Reset can undo", () => {
+    applyAppearance({ ...DEFAULTS, colour: "olive" });
+    expect(document.documentElement.dataset.colour).toBe("olive");
+    expect(storedAppearance().colour).toBe("olive");
+    expect(isDefault(storedAppearance())).toBe(false);
+    applyAppearance(DEFAULTS);
+    expect(document.documentElement.dataset.colour).toBe("classic");
   });
 });

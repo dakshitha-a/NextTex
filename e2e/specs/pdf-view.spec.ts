@@ -128,6 +128,18 @@ test("the dark page is dark, and its figure keeps its own colours", async ({ app
   }
   await expect.poll(() => shade(tab, figure.fx, figure.fy)).toBeGreaterThan(190);
 
+  // A colour chosen while it is open is the page's too, without a reload.
+  await tab.getByTestId("appearance").first().click();
+  await tab.getByTestId("settings-group-look").click();
+  await tab.getByTestId("colour-vivid").click();
+  await expect.poll(() => tab.evaluate(() => {
+    const canvas = document.querySelector(".nx-page canvas") as HTMLCanvasElement;
+    const [red, , blue] = canvas.getContext("2d")!.getImageData(4, 4, 1, 1).data;
+    return blue - red;
+  }), { timeout: 15_000 }).toBeGreaterThan(20);
+  await tab.getByTestId("colour-classic").click();
+  await tab.keyboard.press("Escape");
+
   // Remembered, and undone from the same menu.
   await tab.reload();
   await expect(tab.getByTestId("pdf-sheet")).toHaveAttribute("data-dark-page", "true", { timeout: 45_000 });

@@ -52,6 +52,10 @@ async function settle(page: Page) {
  *  and a page already open is reloaded so it reads it; the root's
  *  `data-theme` is asserted, so a test cannot silently audit the other. */
 async function useTheme(page: Page, theme: "light" | "dark") {
+  // Before the theme is pressed, not after: the sheet it is pressed on fades
+  // out, and an axe run that began inside the fade read the whole window
+  // through the scrim and failed a page that was fine a moment later.
+  await settle(page);
   await page.emulateMedia({ colorScheme: theme });
   await page.addInitScript((chosen) => {
     try { localStorage.setItem("nexttex.theme", chosen); } catch { /* a private window */ }
@@ -120,6 +124,22 @@ for (const theme of ["light", "dark"] as const) {
       expect(describeAll(found), group).toBe("");
     }
   });
+}
+
+for (const colour of ["vivid", "olive"]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`the workspace and its settings are readable in ${colour}, ${theme}`, async ({ tab }) => {
+      await useTheme(tab, theme);
+      await settle(tab);
+      await tab.getByTestId("appearance").first().click();
+      await tab.getByTestId(`colour-${colour}`).click();
+      await expect(tab.locator("html")).toHaveAttribute("data-colour", colour);
+      expect(describeAll(await violations(tab)), "settings").toBe("");
+      await tab.keyboard.press("Escape");
+      await expect(tab.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+      expect(describeAll(await violations(tab)), "workspace").toBe("");
+    });
+  }
 }
 
 test("a permission card is announced, not just drawn", async ({ tab }) => {
