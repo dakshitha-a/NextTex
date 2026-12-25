@@ -1,3 +1,4 @@
+import { askLint } from "./lint-file";
 import { loadTemplateWithNeeds } from "./templates";
 import { optional } from "./Boundary";
 import { checkServerVersion, watchServerVersion } from "./server-version";
@@ -1410,9 +1411,7 @@ export default function App() {
       // the file in front checked again; its rows had stayed as they were.
       const { projectId: id, activePath: open } = get();
       if (id && open && open.endsWith(".bib") && paths.includes(open)) {
-        api.lint(id, open)
-          .then((again) => { if (get().activePath === open) set({ lint: again.diagnostics }); })
-          .catch(() => undefined);
+        void askLint(id, open);
       }
     };
     handlers.onRenamed = (from, to) => {

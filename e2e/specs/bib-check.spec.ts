@@ -73,6 +73,42 @@ test("a .bib file's rows are in the drawer and leave as the entry is fixed", asy
   await expect(editor).toContainText("@inproceedings{key,");
 });
 
+test("a slow check of the file just left does not replace the rows of the file in front", async ({
+  app, project, tab,
+}) => {
+  // chktex's answer for main.tex, held until the .bib's rows are in.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let answered = false;
+  await tab.route(/\/lint\?path=main\.tex/, async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+    answered = true;
+  });
+  await tab.reload();
+  const asked = tab.waitForRequest(/\/lint\?path=main\.tex/);
+  await expect(tab.locator(".cm-content")).toContainText("documentclass", { timeout: 45_000 });
+  await asked;
+
+  await fetch(`${app.base}/api/projects/${project.id}/file`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", "x-nexttex-token": app.token },
+    body: JSON.stringify({ path: "references.bib", text: BIB, compile: false, create: true }),
+  });
+  await tab.locator('[role="tree"] [data-path="references.bib"]').click();
+  const drawer = tab.getByTestId("diagnostics");
+  await tab.getByTestId("status").click();
+  const row = drawer.getByText("@article knuth84 has no journal");
+  await expect(row).toBeVisible({ timeout: 15_000 });
+
+  release();
+  await expect.poll(() => answered).toBe(true);
+  // Long enough for the late answer to have been drawn, had it been kept.
+  await tab.waitForTimeout(500);
+  await expect(row).toBeVisible();
+});
+
 test("\\bibliographystyle completes the styles this TeX has", async ({ tab }) => {
   await expect(tab.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
   await tab.locator(".cm-content").click();

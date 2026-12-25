@@ -55,6 +55,7 @@ import { get, markStale, set, useStore } from "../store";
 import type { ProjectCollab } from "../collab";
 import type { Landing, WordHint } from "./locate-word";
 import { BuildLines } from "./build-lines";
+import { lintFile, lintUnlessListed } from "../lint-file";
 import { noteTyping, onFrame } from "../timing";
 
 /** Fetched when a writer first selects something rather than before
@@ -1166,6 +1167,7 @@ export default function Editor({
         // way has been overtaken by this open, so give the keyboard back:
         // that swap shut it and will not open it again.
         openAgain();
+        if (projectId) lintUnlessListed(projectId, path);
         // The agent's announcement holds its highlight longer than a jump
       // does, because the write it points at has not happened yet and a
       // flash that has faded before the text changes pointed at nothing.
@@ -1400,7 +1402,12 @@ export default function Editor({
           buffers.current.set(next, buffer);
         }
         const active = current.current ? moved(current.current) : null;
-        if (active) current.current = active;
+        if (active) {
+          current.current = active;
+          // An answer still on its way was asked for under the old name.
+          const projectId = get().projectId;
+          if (projectId) lintFile(projectId, active);
+        }
         const shown = viewing.current ? moved(viewing.current.path) : null;
         if (shown && viewing.current) viewing.current.path = shown;
       },
@@ -1901,26 +1908,4 @@ function goneLines(old: string, live: string): number[] {
     }
   }
   return gone;
-}
-
-let lintTimer: number | null = null;
-/** chktex for a .tex, the bibliography check for a .bib, nothing for the
- *  rest.  A .tex is asked once, on open; a .bib is asked again after the
- *  last keystroke settles (see `onChange`), because its check is pure
- *  Python over the live text and a row that says a field is missing
- *  should leave when the field is typed. */
-function lintFile(projectId: string, path: string, delay = 600) {
-  if (!path.endsWith(".tex") && !path.endsWith(".bib")) {
-    set({ lint: [] });
-    return;
-  }
-  if (lintTimer !== null) window.clearTimeout(lintTimer);
-  lintTimer = window.setTimeout(async () => {
-    try {
-      const result = await api.lint(projectId, path);
-      set({ lint: result.diagnostics });
-    } catch {
-      set({ lint: [] });
-    }
-  }, delay);
 }
