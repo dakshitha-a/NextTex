@@ -54,9 +54,11 @@ machine.
 on each pull request and each push to `master`, split over eight runners at
 four workers each, and its last job, `browser`, is green only when every
 part is, or when the change touched nothing but documents. A failed test's
-second attempt leaves a trace among the run's artifacts. The TeX comes
-from `scripts/test-tex.sh`, which puts TinyTeX and the packages the specs
-load on a Linux machine that has none.
+second attempt leaves a trace among the run's artifacts. The job's log
+carries what the page showed and what TeX, the bibliography program and the
+server said about the project, so a failure can be read without the trace.
+The TeX comes from `scripts/test-tex.sh`, which puts TinyTeX and the
+packages the specs load on a Linux machine that has none.
 
 **A cloud workspace is ready after `sh scripts/cloud-setup.sh`**, which
 takes about half a minute: Python 3.10 in `.venv`, both sets of Node
