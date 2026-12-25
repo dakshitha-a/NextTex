@@ -1,4 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { startServer, seedProject, type Instance } from "./server";
 
 type Fixtures = {
@@ -53,6 +55,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   project: async ({ app, ownServer }, use, info) => {
     const project = await seedProject(app, `p${info.workerIndex}-${Date.now()}`);
     await use(project);
+    if (info.status !== info.expectedStatus) sayWhatTheBuildSaid(info.title, app, project.root);
     // On a shared server the project is forgotten once its test is over,
     // which closes its session.  Left open, as the server keeps an idle
     // project for half an hour, a worker's server was holding every
@@ -78,6 +81,36 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     await use(page);
   },
 });
+
+/** Print what TeX, the bibliography program and the server said about a
+ *  failed test's project.  A screen that says "build failed" does not say
+ *  why, the project goes with the test, and a runner's trace has to be
+ *  downloaded before anybody can read it; the job's own log does not. */
+function sayWhatTheBuildSaid(title: string, app: Instance, root: string): void {
+  const said: string[] = [];
+  const build = join(root, "build");
+  let names: string[] = [];
+  try {
+    names = readdirSync(build).filter((name) => /\.(log|blg)$/.test(name));
+  } catch {
+    said.push("no build folder");
+  }
+  for (const name of names) {
+    try {
+      const lines = readFileSync(join(build, name), "utf-8").split("\n");
+      lines.forEach((line, at) => {
+        if (/^!|^[^ ]*:\d+: |ERROR|Fatal|undefined on input/.test(line)) {
+          said.push(`${name}: ${lines.slice(at, at + 3).join(" / ")}`);
+        }
+      });
+      said.push(`${name} ends: ${lines.slice(-4).join(" / ")}`);
+    } catch {
+      said.push(`${name}: gone`);
+    }
+  }
+  const server = app.output().trimEnd().split("\n").slice(-15);
+  console.log([`--- ${title}: the build`, ...said.slice(0, 40), "--- the server", ...server].join("\n"));
+}
 
 /** Open the folders on the way to a file, so its row is on screen.
  *

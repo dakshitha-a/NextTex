@@ -121,6 +121,18 @@ jobs:
           NEXTTEX_E2E_WORKERS: "4"
         run: node_modules/.bin/playwright test --trace on-first-retry --shard=${{ matrix.part }}/8
 
+      # In the log as well as the trace, since not everybody who fixes a
+      # test can download one.
+      - name: What each failed page showed
+        if: failure()
+        working-directory: e2e
+        run: |
+          find test-results -name error-context.md | sort | while read -r page; do
+            echo "::group::$page"
+            sed -n '/^# Error details/,/^# Test source/p' "$page" | head -n 300
+            echo "::endgroup::"
+          done
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: failure()
         with:
