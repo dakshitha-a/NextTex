@@ -1262,6 +1262,7 @@ const api = {
    *  each goes through `addByDoi`. */
   searchLiterature: (id: string, q: string, source: string) =>
     request<{
+      /** The one that answered, which is not `source` when that refused. */
       source: string;
       results: {
         doi: string; title: string; first: string; authors: number; year: string; journal: string;

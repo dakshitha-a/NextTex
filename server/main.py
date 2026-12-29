@@ -5784,7 +5784,11 @@ async def library_search(project_id: str, q: str, source: str = "crossref"):
             found = [record] if record else []
             source = "isbn"
         else:
-            found = await asyncio.to_thread(references.search, query, source=source, limit=10)
+            # `source` becomes the one that answered: a publisher that
+            # refuses is fallen back from, and the drawer says so.
+            found, source, _ = await asyncio.to_thread(
+                references.search_any, query, source=source, limit=10,
+            )
     except Exception as error:
         raise HTTPException(502, f"{source} did not answer: {error}")
     return {
