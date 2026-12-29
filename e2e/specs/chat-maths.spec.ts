@@ -34,7 +34,9 @@ test("maths in a reply is set by KaTeX, inline and displayed, and prices stay pr
   await expect(chat.locator("em")).toHaveCount(0);
 
   // KaTeX's fonts arrived, so this is the maths and not a fallback face.
-  expect(await tab.evaluate(() => document.fonts.check("16px KaTeX_Main"))).toBe(true);
+  // Waited for: the browser fetches a face once text that needs it is laid
+  // out, which is after the maths is in the page.
+  await expect.poll(() => tab.evaluate(() => document.fonts.check("16px KaTeX_Main"))).toBe(true);
 
   // The maths takes the column's ink in either theme, and a display wider
   // than the column would scroll in its own box.

@@ -49,6 +49,18 @@ async function ready(page: Page) {
   await expect(page.getByTestId("zoom")).toBeVisible();
 }
 
+/** Where the first page's picture is. A picture being redrawn is replaced
+ *  by a new one, so there can be none at the moment of asking. */
+async function pictureBox(page: Page) {
+  let box = { x: 0, y: 0, width: 0, height: 0 };
+  await expect(async () => {
+    const found = await page.locator("canvas").first().boundingBox();
+    expect(found).not.toBeNull();
+    box = found!;
+  }).toPass({ timeout: 10_000 });
+  return box;
+}
+
 function percent(page: Page) {
   return page
     .getByTestId("zoom")
@@ -58,13 +70,7 @@ function percent(page: Page) {
 
 test("ctrl and the wheel zooms the preview in and out", async ({ tab }) => {
   await ready(tab);
-  // A canvas being redrawn is replaced, and has no box while it is.
-  let box = { x: 0, y: 0, width: 0, height: 0 };
-  await expect(async () => {
-    const found = await tab.locator("canvas").first().boundingBox();
-    expect(found).not.toBeNull();
-    box = found!;
-  }).toPass({ timeout: 10_000 });
+  const box = await pictureBox(tab);
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const before = await percent(tab);
 
@@ -90,7 +96,7 @@ test("the page really changes size, not just the number", async ({ tab }) => {
 
 test("the zoom stays inside the range the buttons offer", async ({ tab }) => {
   await ready(tab);
-  const box = (await tab.locator("canvas").first().boundingBox())!;
+  const box = await pictureBox(tab);
   const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   for (let i = 0; i < 25; i += 1) await pinch(tab, -400, at);
   await expect.poll(() => percent(tab), { timeout: 10_000 }).toBe(300);
@@ -101,7 +107,7 @@ test("the zoom stays inside the range the buttons offer", async ({ tab }) => {
 test("an ordinary scroll still scrolls rather than zooming", async ({ tab }) => {
   await ready(tab);
   const before = await percent(tab);
-  const box = (await tab.locator("canvas").first().boundingBox())!;
+  const box = await pictureBox(tab);
   await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await tab.mouse.wheel(0, 300);
   await tab.waitForTimeout(400);

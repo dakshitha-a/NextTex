@@ -22,8 +22,23 @@ test("a word typed at once after the search chord goes into the box", async ({ t
 test("the composer's menu is on screen at its first press", async ({ tab }) => {
   const open = tab.getByTestId("model-open");
   await expect(open).toBeVisible({ timeout: 30_000 });
-  const started = Date.now();
+  // Timed in the page, from the press to the frame that has the menu. From
+  // out here the time was also Playwright's: its look before the click and
+  // the pauses between its looks for the menu, 502 and 551 ms on GitHub.
+  await open.evaluate((button) => {
+    button.addEventListener("pointerdown", () => {
+      const pressed = performance.now();
+      const look = () => {
+        const menu = document.querySelector('[data-testid="model-menu"]');
+        if (menu && menu.getBoundingClientRect().height > 0) {
+          (window as unknown as { menuTook: number }).menuTook = performance.now() - pressed;
+        } else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }, { once: true, capture: true });
+  });
   await open.click();
   await expect(tab.getByTestId("model-menu")).toBeVisible({ timeout: 2_000 });
-  expect(Date.now() - started).toBeLessThan(500);
+  const took = await tab.waitForFunction(() => (window as unknown as { menuTook?: number }).menuTook);
+  expect(await took.jsonValue()).toBeLessThan(500);
 });
