@@ -188,19 +188,25 @@ def test_the_fast_path_never_read_one_anyway(tmp_path):
     assert build.fast_argv(tmp_path / "main.tex")[0] == "pdflatex"
 
 
-def test_the_engine_is_asked_not_to_read_outside_the_project():
-    r"""Asserted as a request, not as a fence, which is the honest shape of it.
+def test_a_build_does_not_restrict_what_the_engine_may_read(tmp_path, monkeypatch):
+    """`openin_any=p` made every build fail on the TeX Live that Ubuntu
+    24.04 packages, whose engines honour it and refuse a main file named by
+    its full path.  The engines that ignore it were never held by it, so
+    what the build starts must not carry it."""
+    import asyncio
 
-    `openin_any=p` is passed for the engines that honour it.  The one this was
-    developed against, pdfTeX 1.40.29 with kpathsea 6.4.2, reports the value
-    back through `kpsewhich` and then ignores it: an absolute `\input` landed
-    in the PDF under every setting, including "r", which only forbids
-    dotfiles.  So this test says the variable is sent, and deliberately does
-    not claim the file is unreachable, because on that engine it is not.
-    """
-    from nexttex.compile import LOG_ENV
+    build = _scheduler(tmp_path)
+    monkeypatch.delenv("openin_any", raising=False)
+    handed = []
 
-    assert LOG_ENV["openin_any"] == "p"
+    async def spawn(*argv, env=None, **_rest):
+        handed.append(env)
+        raise FileNotFoundError(argv[0])
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    asyncio.run(build.build())
+    assert handed and "openin_any" not in handed[0]
+    assert handed[0]["max_print_line"] == "1000"
 
 
 def test_an_edit_during_a_build_still_gets_its_full_pass(tmp_path, monkeypatch):
