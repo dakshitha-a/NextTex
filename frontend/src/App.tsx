@@ -649,10 +649,12 @@ export default function App() {
   /** Where the agent last wrote, held until the build that edit scheduled
    *  has landed, because forward search reads the previous build's map. */
   const agentWrote = useRef<{ path: string; line: number; text: string; column: number } | null>(null);
-  /** Whether the build now running was caused by this person typing, which
-   *  is what decides whether the preview follows their caret when it
-   *  lands. */
-  const followCaret = useRef(false);
+  /** The documents whose running build was caused by this person typing,
+   *  which is what decides whether the preview follows their caret when it
+   *  lands. By document, because one that is not in front builds later: its
+   *  start, seconds after the last keystroke, must not answer for the
+   *  build in front that is still running. */
+  const followCaret = useRef(new Set<string>());
   /** The last build the page followed, held for the settling build that
    *  may come after it: which document, the agent's edit when it was that
    *  rather than the caret, and when. */
@@ -661,9 +663,9 @@ export default function App() {
     agent: { path: string; line: number; text: string; column: number } | null;
     at: number;
   } | null>(null);
-  /** When the build it settles followed, while a settling build that
-   *  follows it again is running, and 0 otherwise. */
-  const replayFrom = useRef(0);
+  /** When the build it settles followed, by document, while a settling
+   *  build that follows it again is running. */
+  const replayFrom = useRef(new Map<string, number>());
   const chat = useRef<ChatHandle | null>(null);
   const shell = useRef<HTMLDivElement | null>(null);
   const editorPane = useRef<HTMLDivElement | null>(null);
@@ -1493,35 +1495,38 @@ export default function App() {
     // the page themselves since; that is asked when it lands, since it
     // starts the moment the fast pass lands, before anyone could.
     handlers.onCompileStart = (document, settling, held, marks) => {
-      const replay = settling ? lastFollow.current : null;
-      lastFollow.current = null;
-      replayFrom.current = 0;
-      if (replay && replay.document === document) {
-        followCaret.current = replay.agent === null;
+      const last = lastFollow.current?.document === document ? lastFollow.current : null;
+      const replay = settling ? last : null;
+      if (last) lastFollow.current = null;
+      replayFrom.current.delete(document);
+      let follow = false;
+      if (replay) {
+        follow = replay.agent === null;
         if (replay.agent && !agentWrote.current) agentWrote.current = replay.agent;
-        replayFrom.current = replay.at;
+        replayFrom.current.set(document, replay.at);
       } else {
-        followCaret.current = agentWrote.current === null && busyTyping(Date.now(), held);
+        follow = agentWrote.current === null && busyTyping(Date.now(), held);
       }
+      if (follow) followCaret.current.add(document);
+      else followCaret.current.delete(document);
       editor.current?.buildStarted(document, marks);
     };
     handlers.onCompileDone = (result) => {
       const built = result.document ?? get().activePreview;
       editor.current?.buildFinished(built, Boolean(result.pdfKept));
+      const follow = followCaret.current.delete(built);
+      const since = replayFrom.current.get(built) ?? 0;
+      replayFrom.current.delete(built);
       // A build of a document in another preview tab moves nothing here:
       // the page on screen is not the one it made.
       if (built !== get().activePreview) return;
-      const since = replayFrom.current;
-      replayFrom.current = 0;
       if (since && pdf.current?.movedSince(since)) {
         agentWrote.current = null;
-        followCaret.current = false;
         return;
       }
       const wrote = agentWrote.current;
       if (wrote) {
         agentWrote.current = null;
-        followCaret.current = false;
         if (busyTyping()) return;
         lastFollow.current = { document: built, agent: wrote, at: Date.now() };
         // Gentle: it moves the view only if the reader is not already
@@ -1551,8 +1556,7 @@ export default function App() {
       // have moved to a file this document does not include, forward search
       // finds nothing and the preview stays where it is, which is the right
       // outcome and needs no test of its own.
-      if (!followCaret.current) return;
-      followCaret.current = false;
+      if (!follow) return;
       const state = get();
       if (!state.activePath || state.viewing) return;
       lastFollow.current = { document: built, agent: null, at: Date.now() };

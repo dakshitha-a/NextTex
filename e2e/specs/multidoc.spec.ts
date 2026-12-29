@@ -163,3 +163,31 @@ test("two chapters of one name in two folders are told apart", async ({ app, pro
   await expect(page.locator(".nx-text-layer span", { hasText: "narwhal" }).first()).toBeAttached({ timeout: 45_000 });
   await expect.poll(() => flashedOver(page, "narwhal"), { timeout: 20_000 }).toBe("ok");
 });
+
+test("the page in front follows the caret though another document's build starts meanwhile", async ({ app, project, page }) => {
+  // A document that is not in front builds 4 s after the last keystroke,
+  // which is past the 3 s in which somebody counts as typing. A build of
+  // the one in front that was still running then was no longer taken for
+  // the writer's own, and its page followed nothing. Five seconds of TeX
+  // in front, counted by the engine's own clock, make that every time.
+  test.setTimeout(120_000);
+  mkdirSync(join(project.root, "chapters"), { recursive: true });
+  const slow = String.raw`\begin{document}
+\pdfresettimer
+\loop\ifnum\pdfelapsedtime<327680 \repeat
+`;
+  writeFileSync(join(project.root, "main.tex"), MAIN);
+  writeFileSync(join(project.root, "si.tex"), SI.replace("\\begin{document}\n", () => slow));
+  writeFileSync(join(project.root, "chapters", "shared.tex"), SHARED);
+  await watchFlashes(page);
+  await page.goto(`${app.base}/?token=${app.token}`);
+  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openProject(page, project.root);
+  await expect(page.locator(".nx-text-layer span", { hasText: "thesis" }).first()).toBeAttached({ timeout: 60_000 });
+  await page.getByTestId("add-preview").click();
+  await page.getByRole("menuitem", { name: "si.tex" }).click();
+  await expect(page.locator(".nx-text-layer span", { hasText: "appendix" }).first()).toBeAttached({ timeout: 60_000 });
+  await openShared(page);
+  await expect(page.getByTestId("preview-tab-si.tex")).toHaveAttribute("aria-current", "true");
+  await typeInShared(page, "yak");
+});
