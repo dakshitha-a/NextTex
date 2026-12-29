@@ -91,3 +91,59 @@ def test_with_no_bibliography_named_the_walk_skips_git(client, opened, project_d
     session = SESSIONS[opened["id"]]
     session.deps.invalidate()
     assert _bib_for(session) == project_dir / "z.bib"
+
+
+def test_finding_a_project_that_is_not_open_runs_in_a_worker(client, opened, tmp_path, monkeypatch):
+    """The registry resolves every entry's path up to the one asked for, so
+    one project on a slow mount stopped the page for all of them."""
+    from server import main
+
+    (tmp_path / "second").mkdir()
+    made = client.post("/api/projects", json={"path": str(tmp_path / "second")})
+    assert made.status_code == 200, made.text
+    one = f"/api/projects/{made.json()['id']}"
+    paths = spy(monkeypatch, main.REGISTRY, "path_for")
+    finds = spy(monkeypatch, main.REGISTRY, "find")
+
+    def ran(answer):
+        assert answer.status_code == 200, answer.text
+        assert paths + finds and not any(paths + finds), answer.request.url
+        paths.clear()
+        finds.clear()
+        return answer
+
+    ran(client.post(f"{one}/name", json={"name": "Second"}))
+    ran(client.post(f"{one}/state", json={"state": "archived"}))
+    folder = ran(client.post("/api/folders", json={"name": "F", "project": made.json()["id"]}))
+    ran(client.post(f"{one}/folder", json={"folder": folder.json()["id"]}))
+    ran(client.get(f"{one}/git"))
+    ran(client.get(f"{one}/download"))
+    ran(client.post(f"{one}/duplicate"))
+    (tmp_path / "second").rename(tmp_path / "moved")
+    moved = ran(client.post(f"{one}/relocate", json={"path": str(tmp_path / "moved")}))
+    ran(client.delete(f"/api/projects/{moved.json()['id']}"))
+
+
+def test_a_project_removed_while_its_new_folder_is_looked_at_stays_removed(
+    client, opened, tmp_path, monkeypatch,
+):
+    """Between finding the entry and moving it the route waits for the
+    disk, and `Registry.relocate` adds an entry whether or not the old one
+    is still there."""
+    from server import main
+
+    (tmp_path / "second").mkdir()
+    (tmp_path / "moved").mkdir()
+    made = client.post("/api/projects", json={"path": str(tmp_path / "second")}).json()
+    original = main.id_for
+
+    def removed_meanwhile(root):
+        main.REGISTRY.remove(tmp_path / "second")
+        return original(root)
+
+    monkeypatch.setattr(main, "id_for", removed_meanwhile)
+    answer = client.post(
+        f"/api/projects/{made['id']}/relocate", json={"path": str(tmp_path / "moved")},
+    )
+    assert answer.status_code == 404
+    assert not main.REGISTRY.lists(tmp_path / "moved")

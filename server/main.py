@@ -382,6 +382,25 @@ def _list_project_folders(root: Path) -> int:
     return count
 
 
+async def _path_for(project_id: str) -> Path | None:
+    """Where a listed project is, asked in a thread.
+
+    The registry resolves the path of every entry before the one asked for,
+    and one of those on a slow mount held every page still for it. What a
+    route reads from `SESSIONS` it reads after this, since a project can be
+    opened or closed while the disk answers."""
+    return await asyncio.to_thread(REGISTRY.path_for, project_id)
+
+
+async def _project_for(project_id: str) -> Project | None:
+    """A project for a route that needs no session: the open one's, or
+    the listed one read in a thread."""
+    session = SESSIONS.get(project_id)
+    if session is not None:
+        return session.project
+    return await asyncio.to_thread(REGISTRY.find, project_id)
+
+
 def _read_project(project_id: str) -> tuple[Project | None, int]:
     """A registered project, with everything opening it reads read once.
 
@@ -3195,7 +3214,7 @@ async def project_page(project_id: str, request: Request):
     say which."""
     # The projects screen asks this for every tile at once, so what looks at
     # the project's disk is in a thread, as the list itself is.
-    root = await asyncio.to_thread(REGISTRY.path_for, project_id)
+    root = await _path_for(project_id)
     if root is None:
         raise HTTPException(404, "unknown project")
     if not await asyncio.to_thread(root.is_dir):
@@ -3329,8 +3348,8 @@ async def arrive_project(
 @app.delete("/api/projects/{project_id}")
 async def forget_project(project_id: str):
     """Take a project out of the list. The files are not touched."""
+    listed = await _path_for(project_id)
     session = SESSIONS.get(project_id)
-    project = session.project if session else REGISTRY.find(project_id)
     if session:
         await _close_session(project_id, session)
         _restart_watch()
@@ -3338,7 +3357,7 @@ async def forget_project(project_id: str):
     # there is no `Project` to ask for its root -- and that is precisely the
     # entry a user most wants to be rid of.  The registry still knows where
     # it pointed.
-    root = project.root if project else REGISTRY.path_for(project_id)
+    root = session.project.root if session else listed
     if root is None:
         raise HTTPException(404, "unknown project")
     # Registry removal does not depend on the project being open: the
@@ -3359,7 +3378,7 @@ async def duplicate_project(project_id: str):
     and nothing else: the build folder, `.git`, `.nexttex` with its history
     and comments, links and NextTex's own files stay behind, as the Files
     drawer's folder copy leaves them, and `nexttex.toml` goes with it."""
-    root = REGISTRY.path_for(project_id)
+    root = await _path_for(project_id)
     if root is None:
         raise HTTPException(404, "unknown project")
     if not root.is_dir():
@@ -3404,7 +3423,7 @@ async def set_project_state(project_id: str, state: str = Body(..., embed=True))
     """
     if state not in PROJECT_STATES:
         raise HTTPException(400, f"not a project state: {state}")
-    root = REGISTRY.path_for(project_id)
+    root = await _path_for(project_id)
     if root is None:
         raise HTTPException(404, "unknown project")
     if state == "trashed":
@@ -3431,7 +3450,7 @@ async def rename_project(project_id: str, name: str = Body(..., embed=True)):
     become one space; an empty name and one past the limit are refused
     rather than cut, since the field says what it will keep.
     """
-    root = REGISTRY.path_for(project_id)
+    root = await _path_for(project_id)
     if root is None:
         raise HTTPException(404, "unknown project")
     if not root.is_dir():
@@ -3471,7 +3490,7 @@ async def make_folder(
     A folder is NextTex's own grouping; nothing on disk moves."""
     root = None
     if project:
-        root = REGISTRY.path_for(project)
+        root = await _path_for(project)
         if root is None:
             raise HTTPException(404, "unknown project")
     try:
@@ -3510,7 +3529,7 @@ async def move_project_to_folder(project_id: str, folder: str = Body(..., embed=
     """Put a project in a folder, or in none with an empty folder. A
     project keeps its folder while archived or in the trash, so Restore
     puts it back where it was."""
-    root = REGISTRY.path_for(project_id)
+    root = await _path_for(project_id)
     if root is None:
         raise HTTPException(404, "unknown project")
     if folder:
@@ -3536,27 +3555,39 @@ async def relocate_project(project_id: str, path: str = Body(..., embed=True)):
     entry's position. Any session on the old id is closed, because the root
     it was built around is gone.
     """
-    old_root = REGISTRY.path_for(project_id)
+    old_root = await _path_for(project_id)
     if old_root is None:
         raise HTTPException(404, "unknown project")
 
     root = Path(path).expanduser()
     if not root.is_absolute():
         root = Path.home() / root
-    root = root.resolve()
-    if not root.is_dir():
-        raise HTTPException(400, f"no such directory: {root}")
 
-    # Pointing one project at another's folder would leave two entries
-    # sharing an id, and the second would shadow the first everywhere.
-    other = REGISTRY.path_for(id_for(root))
-    if other is not None and other.resolve() != old_root.resolve():
+    def look() -> tuple[Path, bool, bool]:
+        """The folder asked for, whether it is there, and whether another
+        project is at it already: all of it asks the disk."""
+        there = root.resolve()
+        if not there.is_dir():
+            return there, False, False
+        # Pointing one project at another's folder would leave two entries
+        # sharing an id, and the second would shadow the first everywhere.
+        other = REGISTRY.path_for(id_for(there))
+        return there, True, other is not None and other.resolve() != old_root.resolve()
+
+    root, found, taken = await asyncio.to_thread(look)
+    if not found:
+        raise HTTPException(400, f"no such directory: {root}")
+    if taken:
         raise HTTPException(409, f"another project is already at {root}")
 
     session = SESSIONS.get(project_id)
     if session:
         await _close_session(project_id, session)
 
+    # Asked again now nothing is waited for before the write: removed or
+    # relocated while the disk answered, the entry is not one to bring back.
+    if not REGISTRY.lists(old_root):
+        raise HTTPException(404, "unknown project")
     try:
         project = REGISTRY.relocate(old_root, root)
     except (FileNotFoundError, OSError) as error:
@@ -6389,8 +6420,7 @@ async def download(
             headers["X-NextTex-Export-Notes"] = url_quote(said)
         return Response(content=data, media_type=media, headers=headers)
 
-    session = SESSIONS.get(project_id)
-    project = session.project if session else REGISTRY.find(project_id)
+    project = await _project_for(project_id)
     if project is None:
         raise HTTPException(404, "unknown project")
 
@@ -6566,8 +6596,7 @@ async def _project_pdf(session: ProjectSession, document: DocumentState) -> Path
 
 @app.get("/api/projects/{project_id}/git")
 async def git_status(project_id: str):
-    session = SESSIONS.get(project_id)
-    project = session.project if session else REGISTRY.find(project_id)
+    project = await _project_for(project_id)
     if project is None:
         raise HTTPException(404, "unknown project")
     # `git status` on a thesis with a large working tree is not instant, and
@@ -8014,8 +8043,7 @@ async def save_page_state(project_id: str, name: str, request: Request, key: str
     page's storage and nothing else; `authenticate` lets the request
     past the cross-site check for that reason, and this is where it is
     checked. The answer is readable from the page's `null` origin."""
-    session = SESSIONS.get(project_id)
-    project = session.project if session else REGISTRY.find(project_id)
+    project = await _project_for(project_id)
     pages = Pages(project.state_dir) if project else None
     known = pages.key(name) if pages else None
     if known is None or not key or not auth.same_secret(key, known):
