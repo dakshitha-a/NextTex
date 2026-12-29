@@ -40,18 +40,19 @@ export function readableSize(bytes: number): string {
 
 function ImageView({ source, name, path }: { source: string; name: string; path: string }) {
   const projectId = useStore((s) => s.projectId);
-  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  // The size and the zoom each say which picture they are of, and count for
+  // no other: a different file is a different picture and starts fitted
+  // again.  An effect used to forget them instead, and it ran after a quick
+  // load, so a small figure's size was taken, forgotten, and never asked
+  // for again, and the figure stayed hidden.
+  const [size, setSize] = useState<{ of: string; w: number; h: number } | null>(null);
+  const natural = size?.of === source ? size : null;
   // `null` is fit-to-pane, which is where a figure should start: the first
   // question is always what it looks like whole.
-  const [zoom, setZoom] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<{ of: string; zoom: number | null } | null>(null);
+  const zoom = chosen?.of === source ? chosen.zoom : null;
   const [frameSize, setFrameSize] = useState<{ width: number; height: number } | null>(null);
   const frame = useRef<HTMLDivElement | null>(null);
-
-  // A different file is a different picture, and it starts fitted again.
-  useEffect(() => {
-    setNatural(null);
-    setZoom(null);
-  }, [source]);
 
   // The frame's size, kept current: dragging a handle or folding a pane
   // changes what fits, and a fitted figure follows.  `clientWidth` rather
@@ -77,6 +78,10 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
     const next = nextStep(now, by);
     return next === now ? current : next;
   };
+  const stepBy = (by: 1 | -1) => setChosen((current) => ({
+    of: source,
+    zoom: stepFrom(current?.of === source ? current.zoom : null, fit, by),
+  }));
   return (
     <>
       <div
@@ -97,7 +102,8 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
             src={source}
             alt={name}
             onLoad={(event) =>
-              setNatural({
+              setSize({
+                of: source,
                 w: event.currentTarget.naturalWidth,
                 h: event.currentTarget.naturalHeight,
               })
@@ -127,7 +133,7 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink"
             aria-label="Zoom out"
             data-testid="image-zoom-out"
-            onClick={() => setZoom((current) => stepFrom(current, fit, -1))}
+            onClick={() => stepBy(-1)}
           >
             &minus;
           </Pressable>
@@ -138,7 +144,7 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink"
             aria-label="Zoom in"
             data-testid="image-zoom-in"
-            onClick={() => setZoom((current) => stepFrom(current, fit, 1))}
+            onClick={() => stepBy(1)}
           >
             +
           </Pressable>
@@ -148,7 +154,7 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
         <Pressable
           className={`shrink-0 hover:text-ink ${zoom === null ? "text-ink" : ""}`}
           data-testid="image-fit"
-          onClick={() => setZoom(null)}
+          onClick={() => setChosen(null)}
         >
           Fit
         </Pressable>
