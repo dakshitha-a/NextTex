@@ -42,6 +42,22 @@ async function settled(page: any, label: string, faults: Fault[]) {
   // Past the slide, --dur-move in styles.css (180 ms), with room to spare,
   // so an animation in flight is not read as a fault.
   await page.waitForTimeout(420);
+  // On a loaded machine the slide can start late and still be going, so its
+  // end is waited for too: nothing of the panel's is animating, and it is
+  // where it was two frames ago. A panel that rests in the wrong place
+  // passes this and is a fault below.
+  // Polled from here, since `waitForFunction` takes the promise an async
+  // function returns for a yes.
+  await expect.poll(() => page.evaluate(async () => {
+    const panel = document.querySelector("[data-testid=chat-panel]");
+    if (!panel) return true;
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const before = panel.getBoundingClientRect().right;
+    await frame();
+    await frame();
+    return panel.getAnimations().every((each) => each.playState !== "running")
+      && panel.getBoundingClientRect().right === before;
+  }), { timeout: 5_000 }).toBe(true);
   const info = await page.evaluate(() => {
     const panel = document.querySelector("[data-testid=chat-panel]") as HTMLElement | null;
     if (!panel) return null;
