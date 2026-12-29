@@ -133,9 +133,9 @@ def test_the_search_box_asks_a_publisher_and_hands_back_rows_with_dois(client, o
              "n_authors": 3, "year": 2015, "journal": "Nature", "cites": 60000},
             {"doi": "", "title": "No DOI here", "first": "Nobody", "n_authors": 1,
              "year": None, "journal": "", "cites": None},
-        ]
+        ], source, []
 
-    monkeypatch.setattr(references, "search", fake_search)
+    monkeypatch.setattr(references, "search_any", fake_search)
     answer = client.get(
         f"/api/projects/{opened['id']}/library/search",
         params={"q": "deep learning", "source": "openalex"},
@@ -151,6 +151,25 @@ def test_the_search_box_asks_a_publisher_and_hands_back_rows_with_dois(client, o
     assert body["results"][1]["doi"] == "" and body["results"][1]["year"] == ""
 
 
+def test_a_search_names_the_source_that_answered(client, opened, monkeypatch):
+    """Crossref refusing falls back to OpenAlex, and the route went on
+    saying Crossref, the source it had been asked for."""
+    lit = references._load("lit_search")
+    checker = references._load("verify_bib")
+
+    def refusing(*_args):
+        raise checker.RateLimited("api.crossref.org", 60)
+
+    monkeypatch.setattr(lit, "search_crossref", refusing)
+    monkeypatch.setattr(lit, "search_openalex", lambda *_args: [{"title": "A", "doi": "10.1/a"}])
+    body = client.get(
+        f"/api/projects/{opened['id']}/library/search",
+        params={"q": "a thing", "source": "crossref"},
+    ).json()
+    assert body["source"] == "openalex"
+    assert [row["title"] for row in body["results"]] == ["A"]
+
+
 @pytest.mark.parametrize("params", [
     {"q": ""},
     {"q": "   "},
@@ -158,7 +177,7 @@ def test_the_search_box_asks_a_publisher_and_hands_back_rows_with_dois(client, o
     {"q": "fine", "source": "google"},
 ])
 def test_a_search_that_cannot_be_asked_is_refused(client, opened, monkeypatch, params):
-    monkeypatch.setattr(references, "search", lambda *a, **k: pytest.fail("asked anyway"))
+    monkeypatch.setattr(references, "search_any", lambda *a, **k: pytest.fail("asked anyway"))
     assert client.get(
         f"/api/projects/{opened['id']}/library/search", params=params
     ).status_code == 400
@@ -177,7 +196,7 @@ def test_a_doi_in_the_search_box_resolves_to_one_row(client, opened, monkeypatch
                 "abstract": "Deep learning allows computational models..."}
 
     monkeypatch.setattr(references, "record_for", fake_record)
-    monkeypatch.setattr(references, "search", lambda *a, **k: pytest.fail("searched a DOI"))
+    monkeypatch.setattr(references, "search_any", lambda *a, **k: pytest.fail("searched a DOI"))
     for pasted in ["10.1038/nature14539", "https://doi.org/10.1038/nature14539", "  10.1038/nature14539 "]:
         answer = client.get(
             f"/api/projects/{opened['id']}/library/search", params={"q": pasted}
@@ -211,9 +230,9 @@ def test_a_search_row_carries_its_authors_and_abstract_when_the_record_has_them(
              "journal": "J", "cites": 1, "authors": ["A. One", "B. Two"], "abstract": "Says a thing."},
             {"doi": "10.1/b", "title": "B", "first": "Two", "n_authors": 1, "year": 2021,
              "journal": "K", "cites": 0},
-        ]
+        ], source, []
 
-    monkeypatch.setattr(references, "search", fake_search)
+    monkeypatch.setattr(references, "search_any", fake_search)
     body = client.get(
         f"/api/projects/{opened['id']}/library/search", params={"q": "a thing"}
     ).json()
@@ -228,7 +247,7 @@ def test_a_publisher_that_will_not_answer_is_a_502_with_its_words(client, opened
     def down(*args, **kwargs):
         raise RuntimeError("503 Service Unavailable")
 
-    monkeypatch.setattr(references, "search", down)
+    monkeypatch.setattr(references, "search_any", down)
     answer = client.get(
         f"/api/projects/{opened['id']}/library/search", params={"q": "anything"}
     )

@@ -305,6 +305,36 @@ test("the literature can be searched without an agent, and a result added by its
   await expect(rows.nth(0).getByTestId("papers-result-added")).toHaveText("added as LeCun2015deep");
 });
 
+test("a search says when another publisher answered than the one chosen", async ({ tab, page }) => {
+  let results: object[] = [
+    { doi: "10.1038/nature14539", title: "Deep learning", first: "LeCun", authors: 3, year: "2015", journal: "Nature" },
+  ];
+  let source = "openalex";
+  await page.route("**/library/search?*", (route) =>
+    route.fulfill({
+      status: 200, contentType: "application/json", body: JSON.stringify({ source, results }),
+    }));
+  await tab.getByTestId("bar-papers").click();
+  const said = tab.getByTestId("papers-search-said");
+  const box = tab.getByTestId("papers-search");
+  await box.fill("deep learning");
+  await box.press("Enter");
+  await expect(said).toHaveText("Crossref did not answer. These are from OpenAlex.");
+  await expect(tab.getByTestId("papers-result")).toHaveCount(1);
+
+  results = [];
+  await box.press("Enter");
+  await expect(said).toHaveText("Crossref did not answer, and OpenAlex found nothing.");
+
+  // The one that was asked, and a DOI, which no publisher is chosen for.
+  source = "crossref";
+  await box.press("Enter");
+  await expect(said).toHaveText("Nothing found.");
+  source = "doi";
+  await box.press("Enter");
+  await expect(said).toHaveText("No record for that DOI.");
+});
+
 test("the publisher chooser is as wide as the name it shows, and the query keeps the field", async ({ tab }) => {
   /* A native select took its longest option's width, Semantic Scholar's,
      whichever was chosen: Crossref sat at the left of a wide box with its

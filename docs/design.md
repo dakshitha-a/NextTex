@@ -8143,7 +8143,10 @@ what lands in the `.bib` is the publisher's own record either way; the
 row then shows the key it made, or the reason it could not. A record
 with no DOI says so in place of the button. The route asks the vendored
 search on a worker thread, ten rows, and a publisher that will not
-answer is a 502 with its words rather than a 500. The box is there
+answer is a 502 with its words rather than a 500. One that refuses is
+fallen back from, and since 29 December 2026 the drawer says so above the
+rows, "Crossref did not answer. These are from OpenAlex.", where it had
+gone on naming the one that was chosen. The box is there
 whenever the project has a `.bib`, since that is where an *Add* would
 go.
 

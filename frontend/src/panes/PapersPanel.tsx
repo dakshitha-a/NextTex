@@ -129,7 +129,18 @@ export default function PapersPanel({
     try {
       const answer = await api.searchLiterature(projectId, query.trim(), source);
       setResults(answer.results);
-      if (!answer.results.length) {
+      // A publisher that refuses is fallen back from, so the rows can be
+      // another's than the one the chooser names.
+      const other = answer.source !== source
+        ? SOURCE_NAMES[answer.source as keyof typeof SOURCE_NAMES]
+        : undefined;
+      if (other) {
+        setSearchSaid(
+          answer.results.length
+            ? `${SOURCE_NAMES[source]} did not answer. These are from ${other}.`
+            : `${SOURCE_NAMES[source]} did not answer, and ${other} found nothing.`,
+        );
+      } else if (!answer.results.length) {
         setSearchSaid(
           answer.source === "doi" ? "No record for that DOI."
             : answer.source === "isbn" ? "No catalogue knows that ISBN."
