@@ -14,6 +14,7 @@ stubs replay.  That is the same honest limit the Anthropic side has, and
 import asyncio
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -504,10 +505,26 @@ def test_the_middle_position_still_asks_about_a_script(tmp_path):
 
 def test_a_card_left_open_outlives_the_turn_timeout(tmp_path, monkeypatch):
     """The turn's clock stops while a card is open: one wait_for around
-    the whole turn ended a five-minute turn under the writer's cursor."""
+    the whole turn ended a five-minute turn under the writer's cursor.
+
+    On a clock of its own, which moves only while the card is open: with a
+    budget of 0.3 real seconds, a busy machine spent it before the card
+    was on screen."""
     from nexttex import openai_agent as module
 
-    monkeypatch.setattr(module, "TURN_TIMEOUT", 0.3)
+    class Clock:
+        now = 1000.0
+        reads = 0
+
+        def monotonic(self):
+            self.reads += 1
+            return self.now
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+    clock = Clock()
+    monkeypatch.setattr(module, "time", clock)
     monkeypatch.setattr(module, "BUDGET_TICK", 0.05)
     made = scripted(tmp_path, [plot_call(), sse(text_chunk("Drawn."))])
 
@@ -518,7 +535,12 @@ def test_a_card_left_open_outlives_the_turn_timeout(tmp_path, monkeypatch):
             async for event in made.events():
                 seen.append(event)
                 if event["type"] == "permission" and "decision" not in event:
-                    await asyncio.sleep(0.6)          # twice the turn's budget
+                    for _ in range(4):                # twice the turn's budget
+                        clock.now += module.TURN_TIMEOUT / 2
+                        # Until the budget has looked with the card open.
+                        seen_at = clock.reads
+                        while clock.reads < seen_at + 2:
+                            await asyncio.sleep(0.01)
                     made.resolve_permission(event["id"], "allow")
                 if event["type"] == "done":
                     return
