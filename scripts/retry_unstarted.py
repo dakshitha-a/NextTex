@@ -1,11 +1,15 @@
-"""Re-run the weekly install run's jobs that never got a runner.
+"""Re-run the jobs that never got a runner, of two workflows nobody waits on.
 
 Run by `.github/workflows/install-retry.yml`.  GitHub gives up on a job that
 has waited about fifteen minutes for a hosted runner and marks it cancelled,
 which paints the run red although nothing in the repository was tested.  It
 did that to both macOS jobs on 7 and 21 December 2026.  `timeout-minutes`
 does not help, because it counts from when a job starts; only asking again
-later does.
+later does.  On 30 December 2026 it did it to the macOS job of `python` on
+`master`, which left a red cross on the release.
+
+So this looks at the latest weekly install run, and at the latest `python` run
+on `master`.  A pull request's runs are its author's to watch.
 
 A job that ran and failed is an answer, so it is never asked again: a run
 holding one is left alone and stays red, even if other jobs in it never
@@ -21,7 +25,10 @@ import os
 import subprocess
 import sys
 
-WORKFLOW = "install.yml"
+WATCHED = (
+    ("install.yml", "event=schedule"),
+    ("python.yml", "event=push&branch=master"),
+)
 
 # The first attempt and four more.  A shortage that outlasts them is worth
 # a person's attention, and so stays red.
@@ -65,12 +72,12 @@ def gh(*args: str) -> dict:
     return json.loads(done.stdout or "{}")
 
 
-def main() -> int:
-    base = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions"
-    runs = gh(f"{base}/workflows/{WORKFLOW}/runs?event=schedule&per_page=1")
+def look(base: str, workflow: str, which: str) -> None:
+    """Re-run the workflow's latest such run, if that is what it needs."""
+    runs = gh(f"{base}/workflows/{workflow}/runs?{which}&per_page=1")
     if not runs["workflow_runs"]:
-        print("no scheduled install run yet")
-        return 0
+        print(f"{workflow}: no such run yet")
+        return
     run = runs["workflow_runs"][0]
     jobs = gh(f"{base}/runs/{run['id']}/jobs?per_page=100")["jobs"]
     again, why = decide(run, jobs)
@@ -80,7 +87,19 @@ def main() -> int:
         print("re-running them")
     else:
         print("left alone")
-    return 0
+
+
+def main() -> int:
+    base = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions"
+    failed = False
+    for workflow, which in WATCHED:
+        try:
+            look(base, workflow, which)
+        except subprocess.CalledProcessError as error:
+            # Said, and red at the end, but the other is still looked at.
+            print(f"{workflow}: {error}")
+            failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
