@@ -87,6 +87,7 @@ from nexttex.atomic import read_text, write_atomically
 from nexttex.history import slug_for
 from nexttex.project import (
     IGNORED_DIRS, IGNORED_FILES, TEXT_SUFFIXES, VENV_MARKER, PathRefused, Project,
+    not_utf8,
 )
 
 from . import paragraphs, persist
@@ -167,6 +168,16 @@ NOT_SHARED_APPLIED = "not-shared-applied.json"
 
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _encodable(name: str) -> bool:
+    """Whether a file's name is text, rather than bytes Python has kept as
+    surrogates because they are not UTF-8."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _files_under(node: dict) -> list[str]:
@@ -387,6 +398,8 @@ class CollabStore:
         # path -> file_id, built on demand and thrown away whenever the
         # manifest moves.  See `file_id_for`.
         self._by_path: dict[str, str] | None = None
+        #: Every record as a plain dictionary, for `_plain`.
+        self._records: dict[str, dict] | None = None
         #: path -> every live id naming it, rebuilt with `_by_path`.
         self._holders: dict[str, list[str]] = {}
         #: Documents a peer has answered our opening sync step for. After
@@ -438,10 +451,10 @@ class CollabStore:
         #: Links out of the project as the last walk found them, and the
         #: walk's modification times, for `adopt`.
         self._outside: set[str] = set()
+        #: Files `adopt` has said it left out for the encoding of their name.
+        self._unnameable: set[str] = set()
         self._unshared: set[str] = set()
         self._mtimes: dict[str, float] = {}
-        #: `_not_utf8`'s answers, by path, size and modification time.
-        self._utf8_seen: dict[tuple, bool] = {}
         #: Logs read off the loop by `read_ahead`, by file id, for `body`
         #: to build from rather than read again; None for a file with no
         #: log. Taken once, by the first open.
@@ -605,7 +618,8 @@ class CollabStore:
         if not self._blob_shas_dirty or self.root_lost:
             return
         self._blob_shas_dirty = False
-        kept = {k: v for k, v in self._blob_shas.items() if k in self.files}
+        records = self._plain()
+        kept = {k: v for k, v in self._blob_shas.items() if k in records}
         try:
             write_atomically(self.root / BLOBS, json.dumps(kept, sort_keys=True))
         except OSError:
@@ -619,7 +633,8 @@ class CollabStore:
         # Only ids the manifest still names: a trashed record keeps its
         # entry, since a restore brings the same id back, and one that was
         # never there is a leftover from nothing.
-        kept = {k: v for k, v in self._projected.items() if k in self.files}
+        records = self._plain()
+        kept = {k: v for k, v in self._projected.items() if k in records}
         try:
             write_atomically(
                 self.root / PROJECTED, json.dumps(kept, sort_keys=True),
@@ -639,6 +654,50 @@ class CollabStore:
         return (self.project.state_dir / "collab" / "share.json").is_file()
 
     # --- identity ---------------------------------------------------------
+
+    def _plain(self) -> dict[str, dict]:
+        """Every record as a plain dictionary, for a pass that only reads.
+
+        Each field read from `self.files` is two or three calls across the
+        FFI boundary into Rust, and opening a project reads several fields
+        of every record in six passes: 370 ms of holding the event loop on
+        a project of 2,500 files. The library writes the whole map as JSON
+        in one call, a few milliseconds for the same project, so the passes
+        read that, and share it until the manifest next changes.
+
+        The same rule as `file_id_for`: never from inside an observer or an
+        open transaction, where it would be out of date. And never written
+        to: a change goes to `self.files[file_id]`.
+        """
+        if self._records is None:
+            try:
+                records = json.loads(str(self.files))
+            except (ValueError, RecursionError):
+                # Other people write this map, and a field nobody here
+                # reads, nested two thousand deep, must not cost every
+                # lookup in the project.
+                records = self._plain_one_by_one()
+            self._records = {}
+            for file_id, record in records.items():
+                if not isinstance(record, dict):
+                    continue
+                if not isinstance(record.get("path"), str):
+                    # A list or a map somebody put there. It names no file,
+                    # and as a dictionary key it raised for every other one.
+                    record["path"] = ""
+                self._records[file_id] = record
+        return self._records
+
+    def _plain_one_by_one(self) -> dict[str, dict]:
+        """`_plain`'s records read a field at a time, only the ones used."""
+        records: dict[str, dict] = {}
+        for file_id, record in self.files.items():
+            if isinstance(record, Map):
+                records[file_id] = {
+                    name: value for name in ("path", "kind", "size", "trashed")
+                    if isinstance(value := record.get(name), (str, int, float, type(None)))
+                }
+        return records
 
     def file_id_for(self, relative: str) -> str | None:
         """The id a path is filed under, or None if it is not in the manifest.
@@ -673,9 +732,11 @@ class CollabStore:
             return
         paths: dict[str, str] = {}
         holders: dict[str, list[str]] = {}
-        for file_id, record in self.files.items():
+        for file_id, record in self._plain().items():
             if not record.get("trashed"):
-                path = record.get("path")
+                path = record["path"]
+                if not path:
+                    continue
                 # First wins, which is what the scan this replaces did.
                 paths.setdefault(path, file_id)
                 holders.setdefault(path, []).append(file_id)
@@ -754,7 +815,7 @@ class CollabStore:
         `adopt` names one whose file is still on disk when that file is
         the copy this install last wrote, through `_stale_copy`.
         """
-        for file_id, record in self.files.items():
+        for file_id, record in self._plain().items():
             path = str(record.get("path") or "")
             if path and not record.get("trashed"):
                 self._named[file_id] = path
@@ -763,6 +824,7 @@ class CollabStore:
         # Dropped rather than repaired: this runs inside the transaction that
         # fired it, where reading the document is not allowed.
         self._by_path = None
+        self._records = None
         # A file may have been renamed or deleted somewhere else.  Noted
         # here and acted on by the next flush, which is outside this
         # transaction: following it means touching the disk and the history,
@@ -1198,11 +1260,15 @@ class CollabStore:
         # Taken once. Asking `file_id_for` inside the loop would rebuild the
         # index on every iteration, because each file adopted changes the
         # manifest -- which is the quadratic cost this is here to avoid.
-        known = {
-            record.get("path"): record
-            for record in self.files.values()
+        known: dict[Any, tuple[str, dict]] = {
+            record.get("path"): (file_id, record)
+            for file_id, record in self._plain().items()
             if not record.get("trashed")
         }
+        # The new files' records, added in one transaction after the walk.
+        # One transaction each was one append to the manifest's log and one
+        # message to every listener per file.
+        fresh: dict[str, Map] = {}
         deleted: dict[str, list[str]] | None = None
         for relative, kind, size in self._walk():
             seen.add(relative)
@@ -1213,6 +1279,15 @@ class CollabStore:
                 # here; see `_following`.
                 continue
             if relative not in known:
+                if not _encodable(relative):
+                    # A name in some older encoding, from an archive. The
+                    # manifest holds text, so it cannot be recorded, and
+                    # raising here kept every other new file out as well.
+                    if relative not in self._unnameable:
+                        self._unnameable.add(relative)
+                        log.warning("left out of the project's documents, "
+                                    "since its name is not UTF-8: %a", relative)
+                    continue
                 if deleted is None:
                     deleted = self._deleted_by_path()
                 stale = self._stale_copy(relative, deleted.get(relative, ()))
@@ -1227,14 +1302,14 @@ class CollabStore:
                     self._schedule()
                     continue
             if (
-                relative in known and known[relative].get("kind") == "text"
+                relative in known and known[relative][1].get("kind") == "text"
                 and size <= MAX_TEXT_BYTES and self._not_utf8(relative, size)
             ):
                 # Recorded as text before a share looked at its bytes. Its
                 # document could never hold it, so peers were sent an empty
                 # file: retired, which moves the peers' empty copy to their
                 # trash, and recorded again below as the bytes it is.
-                known.pop(relative)["trashed"] = True
+                self.files[known.pop(relative)[0]]["trashed"] = True
             if relative in known:
                 # Left as it is, with one exception.  A project opened by a
                 # NextTex that called `.py` binary carries its scripts as
@@ -1247,13 +1322,13 @@ class CollabStore:
                 # Never the other way: a text record is a document somebody
                 # may be editing, and a suffix leaving the list must not
                 # take that away.
-                record = known[relative]
+                file_id, record = known[relative]
                 if (
                     kind == "text"
                     and size <= MAX_TEXT_BYTES
                     and record.get("kind") != "text"
                 ):
-                    record["kind"] = "text"
+                    self.files[file_id]["kind"] = "text"
                 continue
             # The tree has already decided what is editable text, using the
             # same rule the file list draws with. Asking it rather than
@@ -1264,17 +1339,23 @@ class CollabStore:
                 kind == "text" and size <= MAX_TEXT_BYTES
                 and not self._not_utf8(relative, size)
             )
-            record = Map({
+            record = {
                 "path": relative,
                 "kind": "text" if textual else "blob",
                 "size": size,
                 "trashed": False,
-            })
+            }
             # The path-derived id only while nobody else holds the project.
             # On a shared one two people can make the same new path apart,
             # and one id for both merged their two files into one (Q-009).
-            self.files[self._new_id(relative, adopting=not shared)] = record
-            known[relative] = record
+            file_id = self._new_id(relative, adopting=not shared)
+            fresh[file_id] = Map(record)
+            known[relative] = (file_id, record)
+
+        if fresh:
+            with self.manifest.transaction():
+                for file_id, made in fresh.items():
+                    self.files[file_id] = made
 
         self._drop_newly_unshared(known)
         seen.update(self._unshared)
@@ -1284,9 +1365,9 @@ class CollabStore:
         # followed here: `_trash_locally` resolves the path, which a link
         # out of the project fails, so this machine's link stays.
         for relative in self._outside:
-            record = known.get(relative)
-            if record is not None:
-                record["trashed"] = True
+            held = known.get(relative)
+            if held is not None:
+                self.files[held[0]]["trashed"] = True
                 seen.add(relative)
 
         # A file listed but no longer on disk was deleted while this peer was
@@ -1301,10 +1382,10 @@ class CollabStore:
         # shared the project, whose copy then stopped being written -- a
         # join could delete somebody else's chapters.
         if not shared:
-            for file_id, record in list(self.files.items()):
-                if record.get("trashed"):
+            for file_id, record in self._plain().items():
+                if record.get("trashed") or not record["path"]:
                     continue
-                if record.get("path") not in seen:
+                if record["path"] not in seen:
                     self._gone_pending.setdefault(file_id, "")
             if self._gone_pending:
                 self._schedule()
@@ -1312,7 +1393,7 @@ class CollabStore:
     def _deleted_by_path(self) -> dict[str, list[str]]:
         """Every deleted record's id, by its path."""
         found: dict[str, list[str]] = {}
-        for file_id, record in self.files.items():
+        for file_id, record in self._plain().items():
             if record.get("trashed") and record.get("path"):
                 found.setdefault(str(record["path"]), []).append(file_id)
         return found
@@ -1615,21 +1696,12 @@ class CollabStore:
     def _not_utf8(self, relative: str, size: int) -> bool:
         """Whether a file the tree calls text is not UTF-8, so a share
         carries its bytes rather than an empty document. Asked once per
-        path, size and modification time."""
-        key = (relative, size, self._mtimes.get(relative, 0.0))
-        known = self._utf8_seen.get(key)
-        if known is not None:
-            return known
-        try:
-            data = self.project.resolve(relative).read_bytes()
-            data.decode("utf-8")
-            verdict = False
-        except UnicodeDecodeError:
-            verdict = True
-        except (OSError, ValueError):
-            return False
-        self._utf8_seen[key] = verdict
-        return verdict
+        path, size and modification time, whichever store asks, and asked
+        first in a thread by `_list_project_folders` in `server/main.py`:
+        this read every text file of the project on the event loop each
+        time a project was opened."""
+        mtime = self._mtimes.get(relative, 0.0)
+        return not_utf8(self.project.root / relative, size, mtime)
 
     def _read(self, relative: str) -> str:
         try:
@@ -1677,9 +1749,10 @@ class CollabStore:
         `pyvenv.cfg` record under it rather than on disk. Returns how many
         were dropped. Run once when a project is opened.
         """
-        paths = {str(r.get("path") or "") for r in self.files.values()}
-        venvs = {str(PurePosixPath(p).parent) for p in paths
-                 if PurePosixPath(p).name == VENV_MARKER}
+        records = self._plain()
+        venvs = {str(PurePosixPath(p).parent) for r in records.values()
+                 if (p := str(r.get("path") or "")).endswith(VENV_MARKER)
+                 and PurePosixPath(p).name == VENV_MARKER}
 
         def machinery(relative: str) -> bool:
             path = PurePosixPath(relative)
@@ -1688,7 +1761,7 @@ class CollabStore:
             above = [str(p) for p in path.parents if str(p) != "."]
             return any(PurePosixPath(d).name in IGNORED_DIRS or d in venvs for d in above)
 
-        gone = [file_id for file_id, record in list(self.files.items())
+        gone = [file_id for file_id, record in records.items()
                 if record.get("trashed") and machinery(str(record.get("path") or ""))]
         if gone:
             with self.manifest.transaction():
@@ -1706,7 +1779,8 @@ class CollabStore:
 
         if getattr(self, "forgetting", None) is None:
             self.forgetting = forgetting.Forgetting(self.root)
-        trashed = {file_id for file_id, record in self.files.items() if record.get("trashed")}
+        trashed = {file_id for file_id, record in self._plain().items()
+                   if record.get("trashed")}
         drop = self.forgetting.due(
             trashed, set(members), time.time() if now is None else now,
             forgetting.GRACE if grace is None else grace,
@@ -1776,7 +1850,7 @@ class CollabStore:
         """Every record as `(id, path, trashed)`, for the history's migration."""
         return [
             (file_id, str(record.get("path") or ""), bool(record.get("trashed")))
-            for file_id, record in self.files.items()
+            for file_id, record in self._plain().items()
         ]
 
     def untrash(self, original: str, relative: str, text: str | None,
@@ -1847,7 +1921,7 @@ class CollabStore:
         prefix = f"{folder}/"
         return {
             path[len(prefix):]: file_id
-            for file_id, record in self.files.items()
+            for file_id, record in self._plain().items()
             if not record.get("trashed")
             and (path := str(record.get("path") or "")).startswith(prefix)
         }
@@ -2078,7 +2152,7 @@ class CollabStore:
         change and the writes agree.
         """
         by_path: dict[str, list[str]] = {}
-        for file_id, record in self.files.items():
+        for file_id, record in self._plain().items():
             path = str(record.get("path") or "")
             if path and not record.get("trashed"):
                 by_path.setdefault(path, []).append(file_id)
@@ -2164,12 +2238,13 @@ class CollabStore:
         """
         if self._closed:
             return
+        records = self._plain()
         live = {
             str(record.get("path") or "")
-            for record in self.files.values() if not record.get("trashed")
+            for record in records.values() if not record.get("trashed")
         }
         self._following = {
-            was for file_id, record in self.files.items()
+            was for file_id, record in records.items()
             if record.get("trashed")
             and (was := self._named.get(file_id)) and was not in live
         } | set(self._deferred.values())
@@ -2183,8 +2258,17 @@ class CollabStore:
         # The root resolved once for every first sighting in this pass,
         # not twice for each; see `Project.resolve_for_write`.
         root: Path | None = None
-        for file_id, record in list(self.files.items()):
-            path = record.get("path") or ""
+        # A live record still where it was has nothing to follow, which is
+        # nearly all of them after nearly every change.
+        moved = [
+            file_id for file_id, record in self._plain().items()
+            if record["path"] and (
+                record.get("trashed") or self._named.get(file_id) != record["path"]
+            )
+        ]
+        for file_id in moved:
+            record = self.files.get(file_id)
+            path = record.get("path") if record is not None else None
             if not path:
                 continue
             was = self._named.get(file_id)
@@ -2435,7 +2519,7 @@ class CollabStore:
         # project or more is held for one more debounce and the root is
         # looked at again before any of it is called deleted.  A genuine
         # clearing-out inside a folder that stays is delayed by 120 ms.
-        live = sum(1 for record in self.files.values() if not record.get("trashed"))
+        live = sum(1 for record in self._plain().values() if not record.get("trashed"))
         if not self._gone_deferred and live and 2 * len(self._gone_pending) >= live:
             self._gone_deferred = True
             self._schedule()

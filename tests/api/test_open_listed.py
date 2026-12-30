@@ -109,6 +109,28 @@ def test_the_start_lists_each_shared_project_off_the_loop(client, opened, monkey
         close_main_thread_sessions()
 
 
+def test_opening_reads_no_text_file_on_the_loop(client, opened, project_dir, monkeypatch):
+    """`adopt` asks whether every text file is UTF-8, and read each one
+    whole from the loop to say so."""
+    from pathlib import Path
+
+    project_id = opened["id"]
+    _forget_session(client, project_id)
+    (project_dir / "chapter.tex").write_text("New since it was last open.\n")
+    loop_thread = client.portal.call(threading.get_ident)
+    read = []
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        if self.name == "chapter.tex":
+            read.append(threading.get_ident())
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    client.portal.call(server_main.session_ready, project_id)
+    assert read and loop_thread not in read
+
+
 def _forget_session(client, project_id):
     close_all_sessions(client)
     assert project_id not in server_main.SESSIONS

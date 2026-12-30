@@ -172,6 +172,37 @@ def kind_of_file(path: Path, size: int | None = None, mtime_ns: int | None = Non
     _SNIFFED[key] = (size, mtime_ns, kind)
     return kind
 
+
+#: `not_utf8`'s answers by path, each with the size and time it was read at.
+_DECODED: dict[str, tuple[int, float, bool]] = {}
+
+
+def not_utf8(path: Path, size: int, mtime: float) -> bool:
+    """Whether a file the tree calls text is not UTF-8 all the way through.
+
+    `size` and `mtime` are the tree's, so a file is read once and then again
+    only when it changes. The answers belong to the process and not to an
+    open project, so a thread can ask before the project is opened on the
+    event loop, and a project opened again reads nothing. A file that
+    cannot be read is not called either way, and is asked about again.
+    """
+    key = str(path)
+    known = _DECODED.get(key)
+    if known and known[0] == size and known[1] == mtime:
+        return known[2]
+    try:
+        path.read_bytes().decode("utf-8")
+        verdict = False
+    except UnicodeDecodeError:
+        verdict = True
+    except OSError:
+        return False
+    if len(_DECODED) > 50_000:
+        _DECODED.clear()
+    _DECODED[key] = (size, mtime, verdict)
+    return verdict
+
+
 # Directories never worth showing in a file tree.  Build output is the big
 # one: a LaTeX build directory mirrors the whole chapter tree in .aux files.
 IGNORED_DIRS = {

@@ -58,7 +58,7 @@ from server.collab import endpoint as collab_endpoint
 from server.collab import host as collab_host
 from server.collab import peers as collab_peers
 from server.collab.peers import PeerNetwork, WELL_FORMED_SHARE_ID
-from server.collab.store import CollabStore
+from server.collab.store import CollabStore, MAX_TEXT_BYTES as SHARED_TEXT_BYTES
 from nexttex.history import REPLACE as history_replace
 from nexttex import audit, changes, diag
 from server import comeback
@@ -81,7 +81,7 @@ from nexttex.paths import shares_home, state_home
 from nexttex.trash import Trash
 from nexttex.project import (
     Project, ProjectConfig, Registry, id_for, instance_name, is_control_path,
-    ignored_directory, is_ours, kind_of_file, under_ignored_directory,
+    ignored_directory, is_ours, kind_of_file, not_utf8, under_ignored_directory,
     PROJECT_STATES, clean_hidden_warnings, clean_limits, clean_not_shared,
     FOLDER_ID, FolderRefused,
 )
@@ -362,21 +362,39 @@ def _list_project_folders(root: Path) -> int:
     loop; on a mount that fetches a listing over the network the first
     read of each folder is a round trip. So this runs the same `tree()`,
     with the same skips, which fills the sniffing cache as well as the
-    mount's, and then lists `.nexttex`, which the tree leaves out. A
-    project that cannot be read is left for the open to report.
+    mount's, and asks `not_utf8` about each file a share would carry as
+    text, which `adopt` otherwise reads whole, every one, from the loop.
+    Then it lists `.nexttex`, which the tree leaves out, and reads the
+    small state files the open reads, so that a mount that keeps what it
+    has read has them. A project that cannot be read is left for the open
+    to report.
     """
     count = 0
 
     def folders(node: dict) -> int:
-        return sum(
-            1 + folders(child) for child in node.get("children") or []
-            if child.get("type") == "dir"
-        )
+        found = 0
+        for child in node.get("children") or []:
+            if child.get("type") == "dir":
+                found += 1 + folders(child)
+            elif (
+                child.get("kind") == "text" and child["size"] <= SHARED_TEXT_BYTES
+                and not child.get("link") and not child.get("notShared")
+            ):
+                not_utf8(project.root / child["path"], child["size"], child["mtime"])
+        return found
 
     try:
-        count = 1 + folders(Project.open(root).tree())
-        for _here, _subs, _files in os.walk(root / ".nexttex"):
+        project = Project.open(root)
+        count = 1 + folders(project.tree())
+        state = root / ".nexttex"
+        for here, _subs, files in os.walk(state):
             count += 1
+            inside = Path(here).relative_to(state).parts
+            if inside and inside[0] not in ("collab", "history"):
+                continue
+            for name in files:
+                if name.endswith(".json") or name in ("manifest.y", "format"):
+                    read_bytes(Path(here) / name)
     except Exception:
         pass
     return count
