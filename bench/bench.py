@@ -270,6 +270,21 @@ def measure(root: Path) -> list[dict]:
             (folder / f"r{row}.csv").write_text("1,2\n", encoding="utf-8")
     results.append(timed("project.tree_5000_ms", Project.open(data_root).tree, runs=3))
 
+    # What opening a project again holds the event loop for: the store built
+    # from its manifest and the walk that adopts what is new, on the 5,000
+    # files above. It was most of a second with every record's fields asked
+    # of the CRDT one at a time and every text file read.
+    def reopen() -> None:
+        data = Project.open(data_root)
+        opened = CollabStore(data)
+        opened.adopt()
+        opened.forget_machinery()
+        opened.expire_deleted(set())
+        opened.close()
+
+    reopen()
+    results.append(timed("collab.reopen_ms", reopen, runs=3))
+
     registry = Registry(root / ".nexttex" / "projects.json")
     registry.add(root)
     results.append(timed("registry.list_ms", registry.list))

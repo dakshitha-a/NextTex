@@ -217,6 +217,7 @@
   "compile.full_ms": 30000,
   "bundle.initial_kb": 400,
   "collab.open_document_ms": 250,
+  "collab.reopen_ms": 500,
   "collab.ingest_ms": 40,
   "collab.edit_to_disk_ms": 40,
   "collab.edit_to_disk_with_history_ms": 60
