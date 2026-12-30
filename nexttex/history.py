@@ -40,6 +40,11 @@ is rewritten in full on every change rather than appended to -- coalescing
 replaces the last line and thinning takes lines out of the middle -- which
 is why every mutation here holds `_lock` across the read, the change and the
 write, and why none of them may await anything in between.
+
+**A typed save's version is written behind the save.**  `record_later` hands
+it to one thread, since its two files are four waits for the disk that the
+event loop used to stand through.  Nothing here can tell: whatever asks about
+a file, or changes anything, first waits for what was handed over before it.
 """
 
 from __future__ import annotations
@@ -47,15 +52,19 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import re
 import threading
 import time
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from .atomic import make_folder, write_atomically
+
+log = logging.getLogger("nexttex.history")
 
 # An editing burst by one author collapses into a single version.
 COALESCE_SECONDS = 90.0
@@ -189,6 +198,10 @@ class BlobStore:
 
     def __init__(self, root: Path):
         self.root = root
+        #: One `put` at a time. The history's own thread and the event loop
+        #: can be given the same contents at once, a collaborator's text
+        #: and their version of it, and the two would share a scratch file.
+        self._putting = threading.Lock()
         make_folder(self.root)
 
     def path_for(self, sha: str) -> Path:
@@ -196,6 +209,11 @@ class BlobStore:
 
     def put(self, data: bytes) -> str:
         sha = hashlib.sha256(data).hexdigest()
+        with self._putting:
+            self._put(sha, data)
+        return sha
+
+    def _put(self, sha: str, data: bytes) -> None:
         target = self.path_for(sha)
         if target.exists():
             # Touched rather than left alone.  A blob whose last referring
@@ -209,9 +227,8 @@ class BlobStore:
                 target.touch()
             except OSError:
                 pass
-            return sha
+            return
         write_atomically(target, zlib.compress(data, 6))
-        return sha
 
     def get(self, sha: str) -> bytes | None:
         if not _IS_SHA.fullmatch(sha or ""):
@@ -302,6 +319,14 @@ class History:
         #: Reentrant because `note_move` calls `note_rename` and `record`
         #: calls `versions`.  Nothing under it may await.
         self._lock = threading.RLock()
+        #: The thread holding `_lock` through `_locked`, or None.
+        self._owner: int | None = None
+        #: The one thread `record_later` writes on, made when first needed,
+        #: and what it has not finished, each with the key it is for.
+        self._writer: ThreadPoolExecutor | None = None
+        self._writer_id: int | None = None
+        self._waiting: dict[Future, str] = {}
+        self._closed = False
         #: This install's peer id, or "" while the project is not shared.
         #: A record with no `peer` was written here, so the two name the
         #: same author and every comparison has to say so -- a shared
@@ -324,6 +349,82 @@ class History:
         #: project's setting once and an edit to `nexttex.toml` needs no
         #: second step to reach here.
         self.keep_all: Callable[[], bool] = lambda: False
+
+    # -- written behind the save -------------------------------------------
+    def record_later(self, key: str, relative_path: str, text: str | bytes,
+                     **said) -> None:
+        """`record_of`, on the writer's thread, in the order handed over.
+
+        The key is the caller's to resolve: asked from the writer, a bound
+        store would answer from the event loop, which may be waiting here.
+        Once closed, it is written before this returns.
+        """
+        self._later(key, lambda: self.record_of(key, relative_path, text, **said))
+
+    def keep_later(self, data: bytes) -> None:
+        """Keep some contents with no version naming them, the same way."""
+        self._later("", lambda: self.blobs.put(data))
+
+    def _later(self, key: str, work: Callable[[], object]) -> None:
+        def write() -> None:
+            try:
+                work()
+            except Exception:
+                # The file itself is saved; what is lost is this version.
+                log.warning("could not record a version", exc_info=True)
+
+        future = None
+        if not self._closed:
+            if self._writer is None:
+                self._writer = ThreadPoolExecutor(
+                    1, "nexttex-history", initializer=self._note_writer)
+            # Refused when another thread closed it since the line above.
+            with contextlib.suppress(RuntimeError):
+                future = self._writer.submit(write)
+        if future is None:
+            # After whatever the close is still finishing, or this version
+            # would be filed before older ones.
+            self.settle()
+            write()
+            return
+        self._waiting[future] = key
+        future.add_done_callback(lambda done: self._waiting.pop(done, None))
+
+    def _note_writer(self) -> None:
+        self._writer_id = threading.get_ident()
+
+    def settle(self, key: str | None = None) -> None:
+        """Wait for what was handed to the writer: all of it, or one file's.
+
+        Not from the writer itself, nor from a thread holding the lock,
+        which the writer may be waiting for: what that thread is doing
+        began before the version it would wait for, and goes first.
+        """
+        if not self._waiting or threading.get_ident() in (self._writer_id, self._owner):
+            return
+        for future, about in self._waiting.copy().items():
+            if key is None or about == key:
+                future.result()
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        """`_lock`, once everything handed over before now is written."""
+        self.settle()
+        with self._lock:
+            outer, self._owner = self._owner, threading.get_ident()
+            try:
+                yield
+            finally:
+                self._owner = outer
+
+    def close(self) -> None:
+        """Finish what was handed over. Anything after this is written as
+        it is asked for."""
+        self._closed = True
+        # The writer is kept, so that a second caller waits as well: a
+        # restart may come while a session is already closing.
+        if self._writer is not None:
+            self._writer.shutdown(wait=True)
 
     # -- keys --------------------------------------------------------------
     @property
@@ -408,6 +509,7 @@ class History:
         return (stat.st_mtime_ns, stat.st_size)
 
     def _paths(self) -> dict:
+        self.settle()
         target = self._map_file
         stamp = self._stamp(target)
         if self._paths_cache is not None and self._paths_cache[0] == (target.name, stamp):
@@ -475,7 +577,7 @@ class History:
         of its own the log file is simply renamed and the old name kept as
         an alias -- a rename costs one small JSON write and no blobs.
         """
-        with self._lock:
+        with self._locked():
             old_key = self.key_of(old_path)
             new_key = self.key_of(new_path)
             if old_key == new_key:
@@ -530,7 +632,7 @@ class History:
 
     def rename_key(self, key: str, old_path: str, new_path: str) -> None:
         """A file is now called something else; its log stays where it is."""
-        with self._lock:
+        with self._locked():
             paths = self._paths()
             entry = dict(paths.get(key) or {})
             aliases = list(entry.get("aliases", []))
@@ -555,7 +657,7 @@ class History:
         The recorded paths are the authority here rather than the disk: the
         files have already been moved by the time this runs.
         """
-        with self._lock:
+        with self._locked():
             self.note_rename(old_path, new_path)
             prefix = f"{old_path}/"
             inside = [
@@ -582,6 +684,7 @@ class History:
 
     def versions_of(self, key: str) -> list[Version]:
         """Every kept version of the file filed under `key`, oldest first."""
+        self.settle(key)
         log = self._log_path_of(key)
         stamp = self._stamp(log)
         cached = self._log_cache.get(log.name)
@@ -590,7 +693,8 @@ class History:
             # *used* rather than the first one ever read.  Without this the
             # timeline, which touches every log in the project, evicted the
             # file being typed into on every call.
-            self._log_cache[log.name] = self._log_cache.pop(log.name)
+            self._log_cache.pop(log.name, None)
+            self._log_cache[log.name] = cached
             # A fresh list, because callers slice and append to it.  The
             # Version objects are shared with the cache, and `set_label`
             # mutates them in place and writes them back in the same
@@ -619,7 +723,9 @@ class History:
         # A session can touch many files; the cache is not a leak waiting
         # to happen.
         while len(self._log_cache) > 128:
-            self._log_cache.pop(next(iter(self._log_cache)))
+            # The writer may touch it in the same moment.
+            with contextlib.suppress(StopIteration, RuntimeError):
+                self._log_cache.pop(next(iter(self._log_cache)), None)
         return out
 
     def bytes_of(self, relative_path: str, sha: str) -> bytes | None:
@@ -805,7 +911,7 @@ class History:
         data = text.encode("utf-8") if isinstance(text, str) else text
         sha = hashlib.sha256(data).hexdigest()
 
-        with self._lock:
+        with self._locked():
             existing = self.versions_of(key)
             if existing and existing[-1].sha == sha and op in ("edit", "replace", "import"):
                 return None   # nothing changed since the last version
@@ -900,7 +1006,7 @@ class History:
     ) -> list[Version]:
         """`absorb`, for the wire, which speaks in file ids."""
         me = me or self.me
-        with self._lock:
+        with self._locked():
             floors = self.purged_before_of(key)
             existing = self.versions_of(key)
             known = {(v.sha, round(v.at), self.author_of(v)) for v in existing}
@@ -963,7 +1069,7 @@ class History:
         deletion is never thinned away, and only what came before it
         travels.
         """
-        with self._lock:
+        with self._locked():
             versions = self.versions(old_path)
             cut = -1
             for index, version in enumerate(versions):
@@ -997,7 +1103,7 @@ class History:
         would leave the other looking unnamed while holding exactly the same
         text.  Clearing works the same way round.
         """
-        with self._lock:
+        with self._locked():
             versions = self.versions(relative_path)
             found = False
             for version in versions:
@@ -1049,6 +1155,7 @@ class History:
     # -- housekeeping ------------------------------------------------------
     def referenced(self) -> set[str]:
         """Every sha any log still points at."""
+        self.settle()
         shas: set[str] = set()
         for log in self.log_dir.glob("*.jsonl"):
             try:
@@ -1079,7 +1186,7 @@ class History:
         deadlock the moment the loop itself asked to record a version.
         """
         key = self.key_of(relative_path)
-        with self._lock:
+        with self._locked():
             floors = self.purged_before_of(key)
             for version in self.versions_of(key):
                 author = self.author_of(version)
@@ -1134,7 +1241,7 @@ class History:
         """
         if self.migrated:
             return False
-        with self._lock:
+        with self._locked():
             legacy = {}
             try:
                 legacy = json.loads(self.paths_file.read_text(encoding="utf-8"))
@@ -1275,6 +1382,7 @@ class History:
 
     def size(self) -> int:
         """Bytes on disk, for anyone who wants to know what this costs."""
+        self.settle()
         total = 0
         for path in self.root.rglob("*"):
             try:

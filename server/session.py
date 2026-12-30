@@ -2225,6 +2225,28 @@ class ProjectSession:
             agent=self.agent_label if by == "claude" else "",
         )
 
+    def record_version_later(
+        self, path: Path, text: str, *, previous: str | None = None,
+    ) -> None:
+        """`record_version` for the save of what somebody typed here.
+
+        The version is written behind the save, on the history's own
+        thread. Except the first one a file ever gets: it carries the state
+        the file was in before NextTex, which the save has just replaced,
+        so nothing may come between the two.
+        """
+        try:
+            relative = self.project.relative(path)
+        except (ValueError, OSError):
+            return
+        key = self.history.key_of(relative)
+        if previous is not None and not self.history.versions_of(key):
+            self.record_version(path, text, previous=previous)
+            return
+        self.history.record_later(
+            key, relative, text, peer=self._peer_id(), who=self._peer_name(),
+        )
+
     def _peer_id(self) -> str:
         """This install's identity, but only once the project is shared.
 
@@ -2566,6 +2588,9 @@ class ProjectSession:
         await self.peers.close()
         self.sync.close()
         self.collab.close()
+        # In a thread: what the last flush handed over is still going to a
+        # disk that may be slow.
+        await asyncio.to_thread(self.history.close)
         if self._agent_pump is not None and not self._agent_pump.done():
             self._agent_pump.cancel()
         await self.agent.disconnect()

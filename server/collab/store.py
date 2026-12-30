@@ -2790,7 +2790,9 @@ class CollabStore:
                 # most of the point of any of this.
                 session.mark_written(path)
                 if authored:
-                    session.record_version(path, content, previous=previous)
+                    recorder = getattr(
+                        session, "record_version_later", session.record_version)
+                    recorder(path, content, previous=previous)
                 else:
                     # Not ours to record.  Every install projects the merged
                     # document to its own disk, and recording that wrote a
@@ -2812,7 +2814,7 @@ class CollabStore:
                     # their line will name, so their version opens here with
                     # no round trip, and an orphan goes to the collector
                     # like any other.
-                    session.history.blobs.put(content.encode("utf-8"))
+                    session.history.keep_later(content.encode("utf-8"))
                 session.note_edit(path, content, previous)
                 session.schedule_compile()
         finally:
@@ -2849,7 +2851,7 @@ class CollabStore:
         session = self.session
         if session is not None:
             session.mark_written(path)
-            session.history.blobs.put(data)
+            session.history.keep_later(data)
             session.note_edit(path, data, None)
             session.schedule_compile()
             noted = getattr(session, "note_arrived", None)

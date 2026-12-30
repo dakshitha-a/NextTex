@@ -199,9 +199,8 @@ def measure(root: Path) -> list[dict]:
         # a version, a sha256 and a zlib pass over the whole file, is the
         # one with a cost. The row above measures the write; this one is
         # the write as the app performs it, and the difference is what the
-        # version record costs on a chapter this size. It was the number
-        # missing from the tracker's argument for leaving that record on
-        # the event loop.
+        # version record costs the event loop: handing it to the history's
+        # thread, and waiting there for the last one if it is not done.
         class WithHistory:
             def __init__(self, project: Project) -> None:
                 self.project = project
@@ -218,6 +217,12 @@ def measure(root: Path) -> list[dict]:
 
             def record_version(self, path, text, *, previous=None, **_) -> None:
                 self.history.record(self.project.relative(path), text, source="bench")
+
+            def record_version_later(self, path, text, *, previous=None) -> None:
+                relative = self.project.relative(path)
+                self.history.record_later(
+                    self.history.key_of(relative), relative, text, source="bench",
+                )
 
         session = WithHistory(project)
         recorded = CollabStore(project, session)
