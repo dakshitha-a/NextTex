@@ -440,10 +440,11 @@ before the last dispatch.
 
 GitHub cancels a job that has waited about fifteen minutes for a runner, and
 that painted the lane red on 7 and 21 December 2026 with neither macOS job
-ever started. `.github/workflows/install-retry.yml` looks at the latest
-scheduled run several times from Monday to Wednesday and, when every
-unsuccessful job in it never got a runner, re-runs those jobs, up to five
-attempts in all. A run with a job that did run and did not pass is left red.
+ever started; on 30 December it did the same to the macOS job of `python` on
+`master`. `.github/workflows/install-retry.yml` looks four times a day at the
+latest scheduled install run and the latest `python` run on `master` and,
+when every unsuccessful job in one never got a runner, re-runs those jobs, up
+to five attempts in all. A run with a job that did run and did not pass is left red.
 `scripts/retry_unstarted.py` holds the rule and
 `tests/test_retry_unstarted.py` tests it.
 
