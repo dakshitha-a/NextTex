@@ -330,20 +330,30 @@ async def _rejoin_shared_projects() -> None:
     # projects from a cold cache held the loop for 502 s, every page and
     # every collaborator waiting (15 December 2026); listed first, the
     # open meets folders rclone has just fetched.
-    for entry in await asyncio.to_thread(REGISTRY.list):
-        if entry.get("missing"):
-            continue
+    # A few at a time: one after another, the last of six on a cold mount
+    # waited for the listings of the other five before a collaborator could
+    # reach it. The opens themselves still take turns on the loop.
+    room = asyncio.Semaphore(REJOIN_TOGETHER)
+
+    async def reopen(entry: dict) -> None:
         root = Path(entry["path"])
         shared = root / ".nexttex" / "collab" / "share.json"
-        if not await asyncio.to_thread(shared.is_file):
-            continue
-        try:
-            kept = await asyncio.to_thread(_is_kept, root)
-            await session_ready(entry["id"], quiet=kept)
-        except Exception:
-            # A project that has been moved or deleted since. The projects
-            # screen already says so; this is not the place to complain.
-            continue
+        async with room:
+            try:
+                if not await asyncio.to_thread(shared.is_file):
+                    return
+                kept = await asyncio.to_thread(_is_kept, root)
+                await session_ready(entry["id"], quiet=kept)
+            except Exception:
+                # A project that has been moved or deleted since. The
+                # projects screen already says so; this is not the place
+                # to complain.
+                return
+
+    await asyncio.gather(*(
+        reopen(entry) for entry in await asyncio.to_thread(REGISTRY.list)
+        if not entry.get("missing")
+    ))
     global REJOIN_PASSES
     REJOIN_PASSES += 1
 
@@ -351,6 +361,12 @@ async def _rejoin_shared_projects() -> None:
 #: How many times the start's pass over the shared projects has finished,
 #: so a test can wait for the app's own pass before making its own.
 REJOIN_PASSES = 0
+
+
+#: How many shared projects the start lists at once. Each holds one of the
+#: threads every other request's disk work shares, of which a machine with
+#: one core has five, so most are left for whoever is waiting at a page.
+REJOIN_TOGETHER = 3
 
 
 def _list_project_folders(root: Path) -> int:
