@@ -8475,6 +8475,9 @@ def _leave_for_restart(windows: bool = os.name == "nt") -> None:
                 continue
             _note(note, f"helper started as pid {child.pid} (breakaway={breakaway}); leaving")
             break
+    # Versions still being written behind a save, which the exit would cut.
+    for session in list(SESSIONS.values()):
+        session.history.close()
     # `os._exit` runs no exit handlers, so the end is marked here, or the
     # next start would report every update as a server that died unseen.
     from nexttex import lifeline
