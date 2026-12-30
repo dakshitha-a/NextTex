@@ -109,6 +109,36 @@ def test_the_start_lists_each_shared_project_off_the_loop(client, opened, monkey
         close_main_thread_sessions()
 
 
+def test_the_start_lists_several_shared_projects_at_once(monkeypatch, tmp_path):
+    """One after another, the last on a cold mount waited for all the rest."""
+    entries = []
+    for n in range(5):
+        share = tmp_path / f"p{n}" / ".nexttex" / "collab" / "share.json"
+        share.parent.mkdir(parents=True)
+        share.write_text("{}")
+        entries.append({"id": f"p{n}", "path": str(tmp_path / f"p{n}")})
+    monkeypatch.setattr(server_main.REGISTRY, "list", lambda: entries)
+    monkeypatch.setattr(server_main, "_is_kept", lambda root: False)
+    now: set[str] = set()
+    most = 0
+    opened = []
+
+    async def ready(project_id, quiet=False):
+        nonlocal most
+        now.add(project_id)
+        most = max(most, len(now))
+        await asyncio.sleep(0.05)
+        now.discard(project_id)
+        if project_id == "p1":
+            raise RuntimeError("moved away")
+        opened.append(project_id)
+
+    monkeypatch.setattr(server_main, "session_ready", ready)
+    asyncio.run(server_main._rejoin_shared_projects())
+    assert most == server_main.REJOIN_TOGETHER
+    assert sorted(opened) == ["p0", "p2", "p3", "p4"]
+
+
 def test_opening_reads_no_text_file_on_the_loop(client, opened, project_dir, monkeypatch):
     """`adopt` asks whether every text file is UTF-8, and read each one
     whole from the loop to say so."""
