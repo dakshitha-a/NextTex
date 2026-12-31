@@ -49,13 +49,14 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable
 
+from . import texneeds
 from .childenv import without_secrets
 from .deps import uncommented
 from .atomic import write_atomically
 from .install.survey import library_command
 from .proctree import descendants, end_tree
 from .latexlog import Diagnostic, ParsedLog, parse as parse_log
-from .tools import cannot_start
+from .tools import biber_ready, start_biber
 
 #: The stand-in written beside a document when only part of it is being
 #: built.  Named after the document rather than the project: a project can
@@ -1049,6 +1050,7 @@ class CompileScheduler:
         typing: bool = False,
     ) -> CompileResult:
         started = time.monotonic()
+        began = time.time() - 1  # a file's time can be a little coarse
         generation = self._generation
         # Read first: a project whose folder has been moved away stops here,
         # before the build folder is made and the project's own with it.
@@ -1122,6 +1124,9 @@ class CompileScheduler:
 
         # Without the server's credentials, as a figure script is (Q-006).
         env = {**without_secrets(os.environ), **LOG_ENV, **self.paths.search_env()}
+        if full_pass:
+            await self._while_wanted(asyncio.to_thread(self._ready_biber, env), generation)
+            force_rerun = force_rerun or self._rerun_pending
         miktex = is_miktex(engine, env)
         if full_pass and miktex and not has_perl(env):
             # MiKTeX's latexmk is a Perl script and MiKTeX brings no Perl:
@@ -1242,7 +1247,8 @@ class CompileScheduler:
         log = await asyncio.to_thread(self._read_log)
         if log is not None:
             if full_pass:
-                missing = await asyncio.to_thread(self._biber_missing, log, env)
+                missing = await self._while_wanted(
+                    asyncio.to_thread(self._biber_missing, log, env, began), generation)
                 if missing:
                     log.diagnostics.insert(0, Diagnostic("error", missing, file=self.paths.main))
             self._note_unresolved(log, full_pass)
@@ -1403,7 +1409,36 @@ class CompileScheduler:
             return f"{bbl.name} was built from an incomplete {self.paths.jobname}.aux"
         return ""
 
-    def _biber_missing(self, log: ParsedLog, env: dict) -> str:
+    async def _while_wanted(self, work, generation: int):
+        """The answer of something slow, or None once a newer build is
+        asked for.  The work goes on by itself; only the waiting ends."""
+        task = asyncio.ensure_future(work)
+        while not task.done() and generation == self._generation:
+            await asyncio.wait({task}, timeout=0.1)
+        return task.result() if task.done() else None
+
+    def _ready_biber(self, env: dict) -> None:
+        """Let biber unpack itself, or be mended, before a pass that needs it.
+
+        A pass is stopped whenever a newer one replaces it, and a biber
+        stopped while it unpacks is left damaged: see `start_biber`.  Here
+        nothing stops it.  Once it has started, this costs nothing.
+
+        latexmk does not run a biber that failed again by itself, so a
+        mended one asks for a rerun, which stands until a pass completes:
+        the pass that was waiting for this may be replaced by another.
+        """
+        biber = shutil.which("biber", path=env.get("PATH"))
+        if not biber or biber_ready(biber, env):
+            return
+        bcf = self.paths.build_dir / f"{self.paths.jobname}.bcf"
+        if not bcf.exists() and "biblatex.sty" not in texneeds.wanted(
+                self.paths.root, [str(self.paths.main)]):
+            return
+        if start_biber(biber, env)[1]:
+            self._rerun_pending = True
+
+    def _biber_missing(self, log: ParsedLog, env: dict, began: float = 0.0) -> str:
         """Why a biblatex document's full pass has no bibliography, or "".
 
         latexmk runs biber when the engine leaves a `.bcf`, and with no
@@ -1416,6 +1451,9 @@ class CompileScheduler:
         ran: it was once called "ran but wrote no bibliography", with a
         `.blg` to read that it had never written.  That one is asked about
         beside an old `.bbl` too, which would otherwise hide it.
+
+        `began` is when this pass started.  A biber that wrote no `.blg`
+        since is asked again whether it starts, even if it once did.
         """
         job = self.paths.build_dir / self.paths.jobname
         if not job.with_name(job.name + ".bcf").exists():
@@ -1430,18 +1468,30 @@ class CompileScheduler:
         if not empty and not log.bibliography_stale:
             return ""
         biber = shutil.which("biber", path=env.get("PATH"))
-        said = cannot_start(biber, env) if biber else ""
+        try:
+            ran = job.with_name(job.name + ".blg").stat().st_mtime >= began
+        except OSError:
+            ran = False
+        said, mended = start_biber(biber, env, fresh=not ran) if biber else ("", False)
         if said:
             command = library_command(said)
             return (f"biber cannot start, so the bibliography is "
                     f"{'empty' if empty else 'out of date'}. It says: {said}"
                     + (f". To fix it, run `{command}` in a terminal, then press Rebuild"
                        if command else ""))
+        if mended:
+            self._rerun_pending = True
+            return ("biber had been stopped while it unpacked itself and could not "
+                    "start, so the bibliography is "
+                    f"{'empty' if empty else 'out of date'}. NextTex has repaired it: "
+                    "press Rebuild")
         if not empty:
             return ""
         if biber is None:
             return ("biber did not run, so the bibliography is empty: this document "
                     "uses biblatex, and there is no biber on the PATH NextTex builds with")
+        if not bbl.exists() and not job.with_name(job.name + ".blg").exists():
+            return "biber did not run, so the bibliography is empty: press Rebuild"
         return (f"biber ran but wrote no bibliography; {job.name}.blg in the build "
                 "folder says why")
 

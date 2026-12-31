@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 from ..paths import instance_name, state_home
-from ..tools import cannot_start
+from ..tools import start_biber
 from . import service as service_mod
 from . import steps
 from .plan import build_plan
@@ -790,7 +790,7 @@ def _biber_trouble(biber) -> str:
     Its own words, and the command where the cause is a library whose
     package is known.  The command is printed and not run: it needs sudo.
     """
-    said = cannot_start(biber) if biber else ""
+    said = start_biber(biber)[0] if biber else ""
     if not said:
         return ""
     command = library_command(said)

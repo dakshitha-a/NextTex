@@ -19,6 +19,9 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 
@@ -221,6 +224,21 @@ START_TIMEOUT = 60
 _STARTS: set[tuple[str, int, int]] = set()
 
 
+def _stamp(path) -> tuple[str, int, int] | None:
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return (str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _last_words(text: str, code: int) -> str:
+    said = text.strip().splitlines()
+    if not said:
+        return f"it exited with {code}"
+    return re.sub(r"^\S*[/\\](?=[^/\\\s]+: )", "", said[-1].strip())
+
+
 def cannot_start(path, env=None) -> str:
     """What a tool that is here says instead of starting, or "".
 
@@ -231,12 +249,8 @@ def cannot_start(path, env=None) -> str:
     temporary directory biber unpacks itself into left out of it.  A tool
     that is only slow gets the benefit of the doubt.
     """
-    try:
-        stat = os.stat(path)
-    except OSError:
-        return ""
-    stamp = (str(path), stat.st_mtime_ns, stat.st_size)
-    if stamp in _STARTS:
+    stamp = _stamp(path)
+    if stamp is None or stamp in _STARTS:
         return ""
     try:
         done = subprocess.run(
@@ -251,10 +265,125 @@ def cannot_start(path, env=None) -> str:
     if done.returncode == 0:
         _STARTS.add(stamp)
         return ""
-    said = (done.stderr.strip() or done.stdout.strip()).splitlines()
-    if not said:
-        return f"it exited with {done.returncode}"
-    return re.sub(r"^\S*[/\\](?=[^/\\\s]+: )", "", said[-1].strip())
+    return _last_words(done.stderr.strip() or done.stdout, done.returncode)
+
+
+#: How long another biber is given to finish unpacking before what it is
+#: writing is taken for damage.
+UNPACK_WAIT = 2
+
+#: How long until a biber that could not be mended is unpacked again, and
+#: one that did not answer in time is asked again: a full disk is emptied, a
+#: slow one catches up, and nobody has to restart NextTex for it.
+TRY_AGAIN = 300
+_LEFT: dict[tuple[str, int, int], tuple[float, bool]] = {}
+
+#: One at a time: two threads mending it would each throw away the copy the
+#: other was unpacking.
+_BIBER = threading.Lock()
+
+
+def _unpacked(path, env=None) -> list[Path] | None:
+    """Where a biber packed with PAR has unpacked itself, ours only; None
+    for a biber that is not packed.
+
+    The packed file ends in the name of its own cache, and the folder is
+    `par-<user>/cache-<name>` in a temporary directory.  Every one it could
+    have used is looked in, since it passes over one it cannot write to.
+    """
+    try:
+        with open(path, "rb") as packed:
+            packed.seek(0, os.SEEK_END)
+            packed.seek(max(0, packed.tell() - 256))
+            name = re.search(rb"([0-9a-f]{40})\0CACHE", packed.read())
+    except OSError:
+        return None
+    if not name:
+        return None
+    env = os.environ if env is None else env
+    named = [env.get(key) for key in
+             ("PAR_GLOBAL_TMPDIR", "PAR_TMPDIR", "TMPDIR", "TEMPDIR", "TEMP", "TMP")]
+    found = []
+    for temporary in dict.fromkeys([*filter(None, named), tempfile.gettempdir(), "/tmp"]):
+        for folder in Path(temporary).glob(f"par-*/cache-{name[1].decode()}"):
+            try:
+                mine = not hasattr(os, "getuid") or folder.lstat().st_uid == os.getuid()
+            except OSError:
+                continue
+            if mine and folder.is_dir() and not folder.is_symlink():
+                found.append(folder)
+    return found
+
+
+def _ask_biber(path, env) -> str | None:
+    """"" when it starts, what it says when it cannot, None when it has not
+    answered in time.  One still at work then is left to finish: stopping
+    it is what damages it."""
+    with tempfile.TemporaryFile() as heard:
+        try:
+            asked = subprocess.Popen(
+                [str(path), "--version"], stdin=subprocess.DEVNULL, stdout=heard,
+                stderr=subprocess.STDOUT, env=env, start_new_session=True,
+            )
+        except OSError as error:
+            return str(error)
+        try:
+            code = asked.wait(START_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            threading.Thread(target=asked.wait, daemon=True).start()
+            return None
+        heard.seek(0)
+        return "" if code == 0 else _last_words(heard.read().decode("utf-8", "replace"), code)
+
+
+def biber_ready(path, env=None) -> bool:
+    """Whether it has been seen to start and its unpacked copy is still
+    there: a machine clears its temporary directory now and then."""
+    stamp = _stamp(path)
+    return stamp in _STARTS and _unpacked(path, env) != []
+
+
+def start_biber(path, env=None, fresh: bool = False) -> tuple[str, bool]:
+    """What biber says instead of starting, or "", and whether it had to be
+    mended first.
+
+    biber unpacks itself into the temporary directory the first time it
+    runs.  It writes `libcrypt.so.1` there in place, needs it to start, and
+    never looks at it again, so one stopped inside that write, as a build
+    is when a newer one replaces it, could not start on that machine any
+    more: every biblatex document lost its bibliography until the
+    temporary directory was cleared.  Its unpacked copy is thrown away
+    here and it unpacks again.  `fresh` asks again a biber that has been
+    seen to start.
+    """
+    with _BIBER:
+        stamp = _stamp(path)
+        if stamp is None or (not fresh and biber_ready(path, env)):
+            return "", False
+        when, silent = _LEFT.get(stamp, (None, False))
+        lately = when is not None and time.monotonic() - when < TRY_AGAIN
+        if lately and silent:
+            return "", False
+
+        said = _ask_biber(path, env)
+        mended = False
+        if said and not lately and _unpacked(path, env):
+            # Another program's biber may be in the middle of writing it.
+            time.sleep(UNPACK_WAIT)
+            said = _ask_biber(path, env)
+            if said:
+                for copy in _unpacked(path, env) or []:
+                    shutil.rmtree(copy, ignore_errors=True)
+                said = _ask_biber(path, env)
+            mended = said == ""
+        if said == "":
+            _STARTS.add(stamp)
+            _LEFT.pop(stamp, None)
+        else:
+            _STARTS.discard(stamp)
+            if not lately:
+                _LEFT[stamp] = (time.monotonic(), said is None)
+        return said or "", mended
 
 
 def required_missing() -> list[str]:
