@@ -36,10 +36,12 @@ const ALLOWED: string[] = [
  *  of the full suite, and it cost two investigations before the cause was
  *  the ruler rather than the thing being measured.
  *
- *  Reduced motion rather than a wait: the app already answers it by turning
- *  animations off outright, so there is no transient to race, and an
- *  accessibility sweep is the right place to be asking for it anyway.  The
- *  colours it checks are the same either way.
+ *  Reduced motion first: the app answers it by turning animations off
+ *  outright, and an accessibility sweep is the right place to be asking for
+ *  it anyway.  The colours it checks are the same either way.  It does not
+ *  turn off the short fades of colour and opacity, so `violations` also
+ *  waits for those: choosing a colour fades every control to the new one,
+ *  and the settings' reset button from the faintness of a disabled one.
  */
 async function settle(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -73,6 +75,10 @@ async function useTheme(page: Page, theme: "light" | "dark") {
 }
 
 async function violations(page: Page) {
+  // A mark that says work is under way never ends, so it is not waited for.
+  await page.waitForFunction(() =>
+    document.getAnimations().every((each) =>
+      each.playState !== "running" || each.effect?.getComputedTiming().endTime === Infinity));
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
